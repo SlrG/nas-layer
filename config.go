@@ -34,6 +34,7 @@ type Config struct {
 	SMB *SMBConfig `json:"smb"` // fehlt es, wird NAS_MOff_Store mit source simuliert
 
 	Outbox []OutboxConfig `json:"outbox"` // lokale Ordner, deren Inhalt aufs NAS umzieht
+	Write  *WriteConfig   `json:"write"`  // beschreibbares Laufwerk, fehlt es, ist alles nur lesbar
 
 	Source string `json:"source"` // Prototyp: lokaler Ordner als simuliertes NAS_MOff_Store
 	Cache  string `json:"cache"`
@@ -118,6 +119,9 @@ func (c *Config) check() error {
 				need(x == "" || !inside(a, b) && !inside(b, a), n+"from darf nicht in cache oder mount liegen und umgekehrt")
 			}
 		}
+	}
+	if c.Write != nil {
+		c.Write.check(c, need)
 	}
 	need(c.LimitGB > 0, "limit_gb muss größer als 0 sein")
 	need(c.HeadSeconds > 0, "head_seconds muss größer als 0 sein")

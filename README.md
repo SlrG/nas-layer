@@ -102,6 +102,30 @@ das große NAS ohnehin an ist. Geweckt wird dafür nie.
 - Eine Datei muss eine Minute unverändert sein (`settle_seconds`), bevor sie an der Reihe ist.
 - Der Zugang braucht Schreibrechte und sollte deshalb ein eigener Nutzer sein.
 
+## Beschreibbares Laufwerk für Einsortierprogramme
+
+Optional, standardmäßig aus und **noch in Erprobung**. Gedacht für Programme wie Shoko, die
+Dateien in die Sammlung einsortieren. Sie bekommen ein zweites Laufwerk, das normale bleibt
+schreibgeschützt.
+
+```json
+"write": {
+  "mount": "/pfad/laufwerk-schreiben", "new": "/pfad/neue-dateien",
+  "dirs": ["Anime"], "credentials": "schreiben.cred"
+}
+```
+
+- Neue Dateien liegen als normale Dateien in `new`, getrennt vom Cache, und sind sofort in
+  beiden Laufwerken abspielbar. Läuft das große NAS, ziehen sie dorthin um. Geprüft wird wie
+  beim Ausgang per SHA-256, erst danach verschwindet die Fassung in `new`.
+- Bis dahin lassen sie sich umbenennen und verschieben. Sobald die Übertragung begonnen hat,
+  steht der Name fest.
+- Was auf dem großen NAS liegt, lässt sich nicht ändern, umbenennen oder löschen. Auch neue
+  Dateien lassen sich über das Laufwerk nicht löschen.
+- Übertragen wird erst, wenn eine Datei zehn Minuten unverändert ist (`settle_seconds`).
+- nas-layer erkennt nicht, ob ein Programm mitten im Kopieren abgebrochen hat. Eine halbe Datei
+  würde also übertragen. Das Original deshalb behalten, bis alles geprüft ist.
+
 ## Dateinamen
 
 Alle Unicode-Zeichen, Emoji und sehr lange Namen werden unverändert durchgereicht, das prüft

@@ -18,6 +18,7 @@ import (
 
 type Manager struct {
 	outbox []*Ausgang // nur beim Start gesetzt
+	neu    *Neu       // ebenso, nil ohne beschreibbares Laufwerk
 	cfg    Config
 	st     *Store
 	be     Backend

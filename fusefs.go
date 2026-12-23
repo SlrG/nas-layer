@@ -4,6 +4,9 @@ import (
 	"context"
 	"errors"
 	"hash/fnv"
+	"io"
+	"os"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -11,13 +14,23 @@ import (
 	"github.com/hanwen/go-fuse/v2/fuse"
 )
 
-// node ist ein Ordner oder eine Datei im Mount. Es gibt keine Methoden zum
-// Schreiben, Löschen oder Umbenennen, zusätzlich wird mit "ro" eingebunden.
+// node ist ein Ordner oder eine Datei im Mount. Das normale Laufwerk wird mit
+// "ro" eingebunden. Schreiben geht nur mit rw und nur über Neu: Was auf dem NAS
+// liegt, lässt sich auch dort weder ändern noch löschen noch umbenennen.
 type node struct {
 	fs.Inode
-	m    *Manager
-	path string
+	m  *Manager
+	rw bool
+	at atomic.Pointer[string] // ändert sich beim Umbenennen
 }
+
+func newNode(m *Manager, p string, rw bool) *node {
+	n := &node{m: m, rw: rw}
+	n.at.Store(&p)
+	return n
+}
+
+func (n *node) path() string { return *n.at.Load() }
 
 var (
 	_ fs.NodeLookuper  = (*node)(nil)
@@ -25,6 +38,12 @@ var (
 	_ fs.NodeGetattrer = (*node)(nil)
 	_ fs.NodeOpener    = (*node)(nil)
 	_ fs.NodeStatfser  = (*node)(nil)
+	_ fs.NodeCreater   = (*node)(nil)
+	_ fs.NodeMkdirer   = (*node)(nil)
+	_ fs.NodeRenamer   = (*node)(nil)
+	_ fs.NodeUnlinker  = (*node)(nil)
+	_ fs.NodeRmdirer   = (*node)(nil)
+	_ fs.NodeSetattrer = (*node)(nil)
 )
 
 func stable(p string, dir bool) fs.StableAttr {
@@ -71,62 +90,252 @@ func join(d, n string) string {
 	return d + "/" + n
 }
 
+func (e *entry) stable() fs.StableAttr {
+	a := stable(e.Path, e.Dir)
+	if e.ino != 0 { // Neues behält seine Nummer beim Umbenennen
+		a.Ino, a.Gen = e.ino, 1
+	}
+	return a
+}
+
+func (n *node) attr(e entry, a *fuse.Attr) {
+	fillAttr(e.FileInfo, a)
+	if n.rw && n.m.neu.covers(e.Path) && (e.Dir || e.ino != 0) {
+		a.Mode |= 0o222
+	}
+}
+
+func (n *node) child(ctx context.Context, e entry, out *fuse.EntryOut) *fs.Inode {
+	n.attr(e, &out.Attr)
+	c := n.NewInode(ctx, newNode(n.m, e.Path, n.rw), e.stable())
+	if x, ok := c.Operations().(*node); ok {
+		x.at.Store(&e.Path)
+	}
+	return c
+}
+
 func (n *node) Lookup(ctx context.Context, name string, out *fuse.EntryOut) (*fs.Inode, syscall.Errno) {
-	p := join(n.path, name)
-	fi, _, ok := n.m.find(p)
+	e, ok := n.m.look(join(n.path(), name))
 	if !ok {
 		return nil, syscall.ENOENT
 	}
-	fillAttr(fi, &out.Attr)
-	return n.NewInode(ctx, &node{m: n.m, path: p}, stable(p, fi.Dir)), 0
+	return n.child(ctx, e, out), 0
 }
 
 func (n *node) Getattr(ctx context.Context, h fs.FileHandle, out *fuse.AttrOut) syscall.Errno {
-	fi, _, ok := n.m.find(n.path)
+	e, ok := n.m.look(n.path())
 	if !ok {
 		return syscall.ENOENT
 	}
-	fillAttr(fi, &out.Attr)
+	n.attr(e, &out.Attr)
 	return 0
 }
 
 func (n *node) Readdir(ctx context.Context) (fs.DirStream, syscall.Errno) {
-	n.m.mu.RLock()
-	defer n.m.mu.RUnlock()
-	names, ok := n.m.dirs[n.path]
+	d := n.path()
+	names, ok := n.m.names(d)
 	if !ok {
 		return nil, syscall.ENOENT
 	}
 	out := make([]fuse.DirEntry, 0, len(names))
 	for _, x := range names {
-		p := join(n.path, x)
-		s := stable(p, n.m.files[p] == nil)
-		out = append(out, fuse.DirEntry{Name: x, Mode: s.Mode, Ino: s.Ino})
+		if e, ok := n.m.look(join(d, x)); ok {
+			s := e.stable()
+			out = append(out, fuse.DirEntry{Name: x, Mode: s.Mode, Ino: s.Ino})
+		}
 	}
 	return fs.NewListDirStream(out), 0
 }
 
 func (n *node) Statfs(ctx context.Context, out *fuse.StatfsOut) syscall.Errno {
+	if n.rw { // Programme fragen vor dem Kopieren nach freiem Platz
+		var s syscall.Statfs_t
+		if err := syscall.Statfs(n.m.neu.dir, &s); err != nil {
+			return fs.ToErrno(err)
+		}
+		out.FromStatfsT(&s)
+		return 0
+	}
 	out.Bsize, out.NameLen = uint32(blockSize), 255
 	out.Blocks = uint64(n.m.limit / blockSize)
 	return 0
 }
 
 func (n *node) Open(ctx context.Context, flags uint32) (fs.FileHandle, uint32, syscall.Errno) {
-	if flags&(syscall.O_WRONLY|syscall.O_RDWR|syscall.O_TRUNC|syscall.O_APPEND) != 0 {
+	write := flags&(syscall.O_WRONLY|syscall.O_RDWR|syscall.O_TRUNC|syscall.O_APPEND) != 0
+	if write && !n.rw {
 		return nil, 0, syscall.EROFS
 	}
-	_, f, _ := n.m.find(n.path)
-	if f == nil {
-		return nil, 0, syscall.ENOENT
+	for range 3 { // zwischen Nachsehen und Öffnen kann Neues zu Bekanntem werden
+		p := n.path()
+		e, ok := n.m.look(p)
+		if !ok {
+			return nil, 0, syscall.ENOENT
+		}
+		if e.ino != 0 {
+			h, err := n.m.neu.open(p, write)
+			if errors.Is(err, os.ErrNotExist) {
+				continue
+			} else if err != nil {
+				return nil, 0, fs.ToErrno(err)
+			}
+			return h, 0, 0
+		}
+		if write {
+			return nil, 0, syscall.EROFS
+		}
+		if e.f == nil {
+			return nil, 0, syscall.ENOENT
+		}
+		if err := n.m.st.acquire(e.f); err != nil {
+			return nil, 0, errno(err)
+		}
+		e.f.mu.Lock()
+		e.f.handles++
+		e.f.mu.Unlock()
+		return &handle{n.m, e.f}, 0, 0
 	}
-	if err := n.m.st.acquire(f); err != nil {
-		return nil, 0, errno(err)
+	return nil, 0, syscall.EIO
+}
+
+func (n *node) Create(ctx context.Context, name string, flags, mode uint32, out *fuse.EntryOut) (*fs.Inode, fs.FileHandle, uint32, syscall.Errno) {
+	if !n.rw {
+		return nil, nil, 0, syscall.EROFS
 	}
-	f.mu.Lock()
-	f.handles++
-	f.mu.Unlock()
-	return &handle{n.m, f}, 0, 0
+	p := join(n.path(), name)
+	h, err := n.m.neu.create(p)
+	if err != nil {
+		return nil, nil, 0, fs.ToErrno(err)
+	}
+	e, ok := n.m.look(p)
+	if !ok {
+		h.Release(ctx)
+		return nil, nil, 0, syscall.EIO
+	}
+	return n.child(ctx, e, out), h, 0, 0
+}
+
+func (n *node) Mkdir(ctx context.Context, name string, mode uint32, out *fuse.EntryOut) (*fs.Inode, syscall.Errno) {
+	if !n.rw {
+		return nil, syscall.EROFS
+	}
+	p := join(n.path(), name)
+	if err := n.m.neu.mkdir(p); err != nil {
+		return nil, fs.ToErrno(err)
+	}
+	e, ok := n.m.look(p)
+	if !ok {
+		return nil, syscall.EIO
+	}
+	return n.child(ctx, e, out), 0
+}
+
+// Unlink gibt es absichtlich nicht: Über das Laufwerk wird keine Datei gelöscht.
+func (n *node) Unlink(ctx context.Context, name string) syscall.Errno {
+	if !n.rw {
+		return syscall.EROFS
+	}
+	return syscall.EPERM
+}
+
+func (n *node) Rmdir(ctx context.Context, name string) syscall.Errno {
+	if !n.rw {
+		return syscall.EROFS
+	}
+	return fs.ToErrno(n.m.neu.rmdir(join(n.path(), name)))
+}
+
+func (n *node) Rename(ctx context.Context, name string, parent fs.InodeEmbedder, newName string, flags uint32) syscall.Errno {
+	const noReplace = 1
+	to, ok := parent.(*node)
+	if !n.rw || !ok {
+		return syscall.EROFS
+	}
+	if flags&^noReplace != 0 {
+		return syscall.EINVAL
+	}
+	old, p := join(n.path(), name), join(to.path(), newName)
+	if err := n.m.neu.rename(old, p); err != nil {
+		return fs.ToErrno(err)
+	}
+	if c := n.GetChild(name); c != nil {
+		moved(c, p)
+	}
+	return 0
+}
+
+// moved trägt den neuen Pfad bei allem ein, was der Kernel schon kennt.
+func moved(c *fs.Inode, p string) {
+	if x, ok := c.Operations().(*node); ok {
+		x.at.Store(&p)
+	}
+	for name, k := range c.Children() {
+		moved(k, join(p, name))
+	}
+}
+
+func (n *node) Setattr(ctx context.Context, h fs.FileHandle, in *fuse.SetAttrIn, out *fuse.AttrOut) syscall.Errno {
+	if !n.rw {
+		return syscall.EROFS
+	}
+	var size *uint64
+	var mt *time.Time
+	if s, ok := in.GetSize(); ok {
+		size = &s
+	}
+	if t, ok := in.GetMTime(); ok {
+		mt = &t
+	}
+	if err := n.m.neu.setattr(n.path(), size, mt); err != nil {
+		return fs.ToErrno(err)
+	}
+	return n.Getattr(ctx, h, out)
+}
+
+// newHandle ist eine offene Datei, die es noch nicht auf dem NAS gibt.
+type newHandle struct {
+	u   *Neu
+	f   *os.File
+	ino uint64 // gesetzt: zum Schreiben offen
+}
+
+var (
+	_ fs.FileReader   = (*newHandle)(nil)
+	_ fs.FileWriter   = (*newHandle)(nil)
+	_ fs.FileFsyncer  = (*newHandle)(nil)
+	_ fs.FileReleaser = (*newHandle)(nil)
+)
+
+func (h *newHandle) Read(ctx context.Context, dest []byte, off int64) (fuse.ReadResult, syscall.Errno) {
+	k, err := h.f.ReadAt(dest, off)
+	if err != nil && err != io.EOF {
+		return nil, fs.ToErrno(err)
+	}
+	return fuse.ReadResultData(dest[:k]), 0
+}
+
+func (h *newHandle) Write(ctx context.Context, data []byte, off int64) (uint32, syscall.Errno) {
+	if h.ino == 0 {
+		return 0, syscall.EBADF
+	}
+	k, err := h.f.WriteAt(data, off)
+	return uint32(k), fs.ToErrno(err)
+}
+
+func (h *newHandle) Fsync(ctx context.Context, flags uint32) syscall.Errno {
+	return fs.ToErrno(h.f.Sync())
+}
+
+func (h *newHandle) Release(ctx context.Context) syscall.Errno {
+	err := h.f.Close()
+	if h.ino != 0 {
+		h.u.mu.Lock()
+		if h.u.writers[h.ino]--; h.u.writers[h.ino] == 0 {
+			delete(h.u.writers, h.ino)
+		}
+		h.u.mu.Unlock()
+	}
+	return fs.ToErrno(err)
 }
 
 type handle struct {
@@ -179,14 +388,25 @@ func errno(err error) syscall.Errno {
 	return syscall.EIO
 }
 
-func Mount(m *Manager, dir string) (*fuse.Server, error) {
+// Mount bindet das normale, schreibgeschützte Laufwerk ein.
+func Mount(m *Manager, dir string) (*fuse.Server, error) { return mount(m, dir, false) }
+
+// MountWrite bindet das Laufwerk ein, auf dem Neues entstehen darf.
+func MountWrite(m *Manager, dir string) (*fuse.Server, error) { return mount(m, dir, true) }
+
+func mount(m *Manager, dir string, rw bool) (*fuse.Server, error) {
 	sec := time.Second
-	return fs.Mount(dir, &node{m: m}, &fs.Options{
+	o := fuse.MountOptions{FsName: "nas-layer", Name: "nas-layer", MaxBackground: 128, MaxReadAhead: int(MB)}
+	if rw {
+		if m.neu == nil {
+			return nil, errors.New("write ist nicht eingerichtet")
+		}
+	} else {
+		o.Options = []string{"ro"}
+	}
+	return fs.Mount(dir, newNode(m, "", rw), &fs.Options{
 		AttrTimeout: &sec, EntryTimeout: &sec,
 		UID: uint32(syscall.Getuid()), GID: uint32(syscall.Getgid()),
-		MountOptions: fuse.MountOptions{
-			FsName: "nas-layer", Name: "nas-layer", Options: []string{"ro"},
-			MaxBackground: 128, MaxReadAhead: int(MB),
-		},
+		MountOptions: o,
 	})
 }

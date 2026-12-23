@@ -12,6 +12,8 @@ import (
 	"os/signal"
 	"syscall"
 	"time"
+
+	"github.com/hanwen/go-fuse/v2/fuse"
 )
 
 func main() {
@@ -40,12 +42,25 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
+	if err := m.StartWrite(); err != nil {
+		log.Fatal(err)
+	}
 	if err := m.StartOutbox(30 * time.Second); err != nil {
 		log.Fatal(err)
 	}
 	srv, err := Mount(m, cfg.Mount)
 	if err != nil {
 		log.Fatal(err)
+	}
+	srvs := []*fuse.Server{srv}
+	if cfg.Write != nil {
+		w, err := MountWrite(m, cfg.Write.Mount)
+		if err != nil {
+			srv.Unmount()
+			log.Fatal(err)
+		}
+		srvs = append(srvs, w)
+		log.Printf("Beschreibbar eingebunden unter %s", cfg.Write.Mount)
 	}
 	if cfg.Listen != "" {
 		http.HandleFunc("GET /status", func(w http.ResponseWriter, _ *http.Request) {
@@ -77,7 +92,9 @@ func main() {
 		var user, pass string
 		if cfg.DAVCredentials != "" {
 			if user, pass, err = readCredentials(cfg.DAVCredentials); err != nil {
-				srv.Unmount()
+				for _, s := range srvs {
+					s.Unmount()
+				}
 				log.Fatal(err)
 			}
 		}
@@ -87,12 +104,16 @@ func main() {
 	signal.Notify(sig, os.Interrupt, syscall.SIGTERM)
 	go func() {
 		for range sig {
-			if err := srv.Unmount(); err != nil {
-				log.Printf("Aushängen: %v", err)
+			for _, s := range srvs {
+				if err := s.Unmount(); err != nil {
+					log.Printf("Aushängen: %v", err)
+				}
 			}
 		}
 	}()
 	log.Printf("Eingebunden unter %s", cfg.Mount)
-	srv.Wait()
+	for _, s := range srvs {
+		s.Wait()
+	}
 	m.Close()
 }

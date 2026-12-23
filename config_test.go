@@ -20,12 +20,16 @@ func TestKonfiguration(t *testing.T) {
 		`{"source":"/s","cache":"/a"}`:                           "mount fehlt",
 		`{"source":"/s","cache":"/a","mount":"/a/b"}`:            "ineinander",
 		`{"source":"/s","cache":"/a","mount":"/b","limit_bg":5}`: "limit_bg",
-		`{"source":"/s","cache":"/a","mount":"/b","outbox":[{"from":"/a/x","to":"d","smb":{"host":"h","share":"s","credentials":"c"}}]}`: "from darf nicht",
-		`{"source":"/s","cache":"/a","mount":"/b","outbox":[{"from":"/x","to":"../","smb":{"host":"h","share":"s","credentials":"c"}}]}`: "to fehlt",
-		`{"source":"/s","cache":"/a","mount":"/b","outbox":[{"from":"/x","to":"d"}]}`:                                                    "smb braucht",
-		`{"source":"/s","cache":"/a","mount":"/b","limit_gb":0}`:                                                                         "limit_gb",
-		`{"cache":"/a","mount":"/b","smb":{"host":"x","share":"y"}}`:                                                                     "smb.credentials",
-		`{"cache":"/a","mount":"/b","smb":{"share":"y","credentials":"z"}}`:                                                              "smb.host",
+		`{"source":"/s","cache":"/a","mount":"/b","outbox":[{"from":"/a/x","to":"d","smb":{"host":"h","share":"s","credentials":"c"}}]}`:                                        "from darf nicht",
+		`{"source":"/s","cache":"/a","mount":"/b","outbox":[{"from":"/x","to":"../","smb":{"host":"h","share":"s","credentials":"c"}}]}`:                                        "to fehlt",
+		`{"source":"/s","cache":"/a","mount":"/b","outbox":[{"from":"/x","to":"d"}]}`:                                                                                           "smb braucht",
+		`{"smb":{"host":"h","share":"s","credentials":"c"},"cache":"/a","mount":"/b","write":{"mount":"/w","new":"/a/neu","credentials":"c","dirs":["Anime"]}}`:                 "nicht ineinander",
+		`{"smb":{"host":"h","share":"s","credentials":"c"},"cache":"/a","mount":"/b","write":{"mount":"/w","new":"/n","credentials":"c","dirs":["/Anime"]}}`:                    "ohne / am Anfang",
+		`{"smb":{"host":"h","share":"s","credentials":"c","include":["Filme"]},"cache":"/a","mount":"/b","write":{"mount":"/w","new":"/n","credentials":"c","dirs":["Anime"]}}`: "nicht in smb.include",
+		`{"source":"/s","cache":"/a","mount":"/b","write":{"mount":"/w","new":"/n","credentials":"c","dirs":["Anime"]}}`:                                                        "write braucht smb",
+		`{"source":"/s","cache":"/a","mount":"/b","limit_gb":0}`:                                                                                                                "limit_gb",
+		`{"cache":"/a","mount":"/b","smb":{"host":"x","share":"y"}}`:                                                                                                            "smb.credentials",
+		`{"cache":"/a","mount":"/b","smb":{"share":"y","credentials":"z"}}`:                                                                                                     "smb.host",
 	} {
 		os.WriteFile(p, []byte(in), 0o600)
 		if _, err := LoadConfig(p); err == nil || !strings.Contains(err.Error(), want) {

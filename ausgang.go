@@ -31,6 +31,7 @@ type Ausgang struct {
 	root   *os.Root    // Löschen geht technisch nur hier drin
 	to     string
 	settle time.Duration
+	neu    *Neu // gesetzt: Bereich des beschreibbaren Laufwerks
 
 	mu       sync.Mutex
 	seen     map[string]seenFile
@@ -153,6 +154,9 @@ func (a *Ausgang) Run(ctx context.Context, ready []string) error {
 				continue // vom Nutzer wieder weggenommen
 			}
 		}
+		if errors.Is(err, errBusy) {
+			continue // gleich noch einmal
+		}
 		if errors.Is(err, ErrOffline) || ctx.Err() != nil {
 			return ErrOffline
 		}
@@ -200,6 +204,11 @@ func (a *Ausgang) move(ctx context.Context, p string) error {
 	if !before.Mode().IsRegular() {
 		return errors.New("keine normale Datei")
 	}
+	if a.neu != nil {
+		if err := a.neu.begin(p, before); err != nil {
+			return err
+		}
+	}
 	dst := join(a.to, p)
 	if err := mkdirs(sh, path.Dir(dst)); err != nil {
 		return offline(err)
@@ -211,12 +220,18 @@ func (a *Ausgang) move(ctx context.Context, p string) error {
 	if err := same(sh, f, before.Size(), name); err != nil {
 		return err
 	}
-	// Hat jemand die lokale Datei inzwischen verändert oder ersetzt?
-	after, err := a.root.Lstat(p)
-	if err != nil {
+	if a.neu != nil {
+		return a.neu.finish(sh, name, p, f, before, func() error { return a.remove(p, before) })
+	}
+	return a.remove(p, before)
+}
+
+// remove löscht die übertragene lokale Fassung, wenn sie noch dieselbe ist.
+func (a *Ausgang) remove(p string, before fs.FileInfo) error {
+	if _, err := a.root.Lstat(p); err != nil {
 		return err
 	}
-	if !os.SameFile(before, after) || after.Size() != before.Size() || !after.ModTime().Equal(before.ModTime()) {
+	if !unchanged(a.root, p, before) {
 		return errors.New("lokale Datei wurde währenddessen verändert")
 	}
 	if err := a.root.Remove(p); err != nil {
