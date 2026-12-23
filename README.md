@@ -82,6 +82,13 @@ Der Nutzer sollte auf dem NAS nur Leserechte haben.
 Ohne `smb` dient der lokale Ordner `source` als simuliertes NAS (`sim_boot_seconds` =
 Hochfahrzeit). Damit lässt sich alles gefahrlos ausprobieren: `nas-layer.example.json`.
 
+## Dateinamen
+
+Alle Unicode-Zeichen, Emoji und sehr lange Namen werden unverändert durchgereicht, das prüft
+ein eigener Test. Ausnahme sind Zeichen, die SMB nicht erlaubt (`\ : * ? " < > |`, Punkt oder
+Leerzeichen am Ende): Dafür liefert Samba Kurznamen wie `A4WTMA~A.MKV`. Bei `* ? " < >`
+verweigert Samba je nach Version auch das Lesen, solche Dateien also besser umbenennen.
+
 ## Speicherbedarf messen
 
     ./nas-layer -config nas-layer.json -messen bedarf.tsv

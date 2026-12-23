@@ -47,6 +47,9 @@ func (r *blockReader) ReadAt(p []byte, off int64) (int, error) {
 	return len(p), nil
 }
 
+// einzeilig: Ein Zeilenumbruch im Namen darf die Tabelle nicht zerreißen.
+var einzeilig = strings.NewReplacer("\n", "␤", "\r", "␍")
+
 // Measure ermittelt für jedes Video, wie viel davon dauerhaft im Cache liegen
 // muss. Bilder, Untertitel und andere kleine Dateien zählen ganz, dafür genügt
 // die Dateiliste. Zeilen: Größe, Änderungszeit, Laufzeit in s, Vorlauf, genau (1/0), Pfad.
@@ -74,7 +77,7 @@ func Measure(ctx context.Context, cfg *Config, be Backend, out string, workers i
 	small, smallBytes := 0, int64(0)
 	sw := bufio.NewWriter(w)
 	for _, fi := range files {
-		if fi.Dir || seen[fmt.Sprintf("%d\t%d\t%s", fi.Size, fi.MTime, fi.Path)] {
+		if fi.Dir || seen[fmt.Sprintf("%d\t%d\t%s", fi.Size, fi.MTime, einzeilig.Replace(fi.Path))] {
 			continue
 		}
 		if isVideo(fi.Path) {
@@ -82,7 +85,7 @@ func Measure(ctx context.Context, cfg *Config, be Backend, out string, workers i
 		} else if cfg.keepWhole(fi) {
 			small++
 			smallBytes += fi.Size
-			fmt.Fprintf(sw, "%d\t%d\t0\t%d\t1\t%s\n", fi.Size, fi.MTime, fi.Size, fi.Path)
+			fmt.Fprintf(sw, "%d\t%d\t0\t%d\t1\t%s\n", fi.Size, fi.MTime, fi.Size, einzeilig.Replace(fi.Path))
 		}
 	}
 	if err := sw.Flush(); err != nil {
@@ -121,7 +124,7 @@ func Measure(ctx context.Context, cfg *Config, be Backend, out string, workers i
 					if exact {
 						e = 1
 					}
-					fmt.Fprintf(w, "%d\t%d\t%s\t%d\t%d\t%s\n", fi.Size, fi.MTime, strconv.FormatFloat(d.Seconds(), 'f', 0, 64), head, e, fi.Path)
+					fmt.Fprintf(w, "%d\t%d\t%s\t%d\t%d\t%s\n", fi.Size, fi.MTime, strconv.FormatFloat(d.Seconds(), 'f', 0, 64), head, e, einzeilig.Replace(fi.Path))
 				}
 				if done%2000 == 0 {
 					log.Printf("%d von %d, %d MB gelesen, %.0f s", done, len(todo), read/MB, time.Since(start).Seconds())

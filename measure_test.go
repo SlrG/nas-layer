@@ -13,6 +13,7 @@ func TestMessen(t *testing.T) {
 	src := filepath.Join(d, "store")
 	series(t, 5)(src)
 	write(t, filepath.Join(src, "Anime/Serie/bild.jpg"), 1000, 9)
+	write(t, filepath.Join(src, "Anime/Serie/Zeile\nneu\tTab.jpg"), 500, 10)
 	before := snapshot(t, src)
 	be := &SimBackend{Root: src}
 	be.SetOnline(true)
@@ -38,8 +39,8 @@ func TestMessen(t *testing.T) {
 		if n != 1 {
 			t.Fatalf("Bild %d-mal erfasst: %q", n, lines())
 		}
-		if v := countVideos(before); v < 5 || len(lines()) != v+2 {
-			t.Fatalf("%d Zeilen, %d Videos und 2 Bilder erwartet", len(lines()), v)
+		if v := countVideos(before); v < 5 || len(lines()) != v+3 {
+			t.Fatalf("%d Zeilen, %d Videos und 3 Bilder erwartet", len(lines()), v)
 		}
 	}
 	os.Remove(out)

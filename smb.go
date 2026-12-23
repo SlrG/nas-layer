@@ -223,6 +223,9 @@ func (b *SMBBackend) Disconnect() {
 }
 
 func skipName(n string) bool {
+	if n == "" || n == "." || n == ".." || strings.ContainsAny(n, "/\\\x00") {
+		return true // kann kein echter Name sein
+	}
 	return n == "@eaDir" || n == "#recycle" || n == "#snapshot" || n == "Thumbs.db" || n == ".DS_Store"
 }
 
