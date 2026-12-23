@@ -1,0 +1,19 @@
+{
+  "cache": "/pfad/zur/ssd/nas-layer/cache",
+  "mount": "/pfad/zur/ssd/nas-layer/mnt",
+  "limit_gb": 1000,
+  "source_name": "NAS_MOff_Store",
+  "smb": {
+    "host": "nas.example",
+    "share": "video",
+    "credentials": "nas.cred",
+    "mac": "00:00:5e:00:53:01",
+    "broadcast": "192.0.2.255",
+    "include": []
+  },
+  "series_dirs": ["Serien"],
+  "listen": "127.0.0.1:8096",
+  "notice_listen": ":8095",
+  "dav_listen": ":8098",
+  "dav_credentials": "dav.cred"
+}

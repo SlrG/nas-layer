@@ -40,18 +40,47 @@ nennt eine Datei mit `username=` und `password=` (Rechte 600). Kodi sollte diese
 und nicht SMB: Nach einem Sprung hält Kodi per SMB 20 Sekunden ohne Daten für das Filmende.
 Per WebDAV wartet es, sofern `curllowspeedtime` in `advancedsettings.xml` hoch genug ist (240).
 
-## Zugriff auf das NAS
+## Einrichten
 
-```json
-"smb": {
-  "host": "nas.example", "share": "video",
-  "credentials": "/pfad/zur/zugangsdatei",
-  "mac": "00:00:5e:00:53:01", "broadcast": "192.0.2.255:9"
-}
-```
+`nas-layer.smb.example.json` kopieren und anpassen. Adressen, Gerätename, Freigabe und alle
+Ordner stehen nur in dieser Datei. Der Cache darf auf jedem Laufwerk liegen, der Ordner muss
+beim ersten Start leer sein oder fehlen. Tippfehler und fehlende Angaben meldet das Programm
+beim Start.
 
-Die Zugangsdatei enthält `username=` und `password=` und braucht die Rechte 600. Der Nutzer
-sollte auf dem NAS nur Leserechte haben.
+    cp nas-layer.smb.example.json nas-layer.json
+    printf 'username=NUTZER\npassword=PASSWORT\n' > nas.cred && chmod 600 nas.cred
+    ./nas-layer -config nas-layer.json
+
+Der Nutzer sollte auf dem NAS nur Leserechte haben.
+
+| Einstellung | Bedeutung | Vorgabe |
+|---|---|---|
+| `cache` | Ordner für den Cache, z. B. auf einer SSD | Pflicht |
+| `mount` | leerer Ordner, unter dem das Laufwerk erscheint | Pflicht |
+| `limit_gb` | Obergrenze des Caches | 3640 |
+| `source_name` | Name des großen NAS in Hinweisen und Protokoll | NAS |
+| `smb.host`, `smb.port` | Adresse des großen NAS | Pflicht, 445 |
+| `smb.share` | Name der Freigabe | Pflicht |
+| `smb.credentials` | Datei mit `username=` und `password=`, Rechte 600 | Pflicht |
+| `smb.mac` | MAC-Adresse fürs Aufwecken | ohne: kein Wecken |
+| `smb.broadcast` | Ziel des Weckpakets, Port 9 wenn keiner angegeben ist | 255.255.255.255 |
+| `smb.include` | nur diese Ordner, z. B. `["Filme", "Serien/Beispiel"]` | alle |
+| `series_dirs` | Ordner, deren Unterordner je eine Serie sind | Anime, AnimeAlt, Serien, SerienAlt |
+| `head_seconds` | Vorlauf je Video | 180 |
+| `small_mb` | Dateien bis zu dieser Größe immer ganz | 50 |
+| `play_mb` | ab so viel gelesenen MB gilt ein Video als „wird geschaut“ | 12 |
+| `series_seconds` | danach wird der Rest der Serie geladen | 600 |
+| `session_seconds` | Lesepause, nach der ein Schauen endet | 120 |
+| `wake_timeout_secs` | so lange wartet ein Zugriff aufs Hochfahren | 480 |
+| `idle_seconds` | danach wird die Verbindung zum großen NAS getrennt | 30 |
+| `sync_min_seconds` | Dateiliste höchstens so oft abgleichen | 21600 |
+| `workers` | gleichzeitige Ladeaufträge | 3 |
+| `listen` | Statusseite, ohne Anmeldung, deshalb nur lokal | aus |
+| `notice_listen` | Wartehinweis `/wait` fürs Heimnetz | aus |
+| `dav_listen`, `dav_credentials` | WebDAV und dessen Zugangsdatei | aus, ohne Passwort |
+
+Ohne `smb` dient der lokale Ordner `source` als simuliertes NAS (`sim_boot_seconds` =
+Hochfahrzeit). Damit lässt sich alles gefahrlos ausprobieren: `nas-layer.example.json`.
 
 ## Speicherbedarf messen
 

@@ -59,7 +59,7 @@ func NewManager(cfg Config, be Backend) (*Manager, error) {
 		files: map[string]*file{}, dirs: map[string][]string{"": nil}, infos: map[string]FileInfo{},
 		waits: map[int64]time.Time{}, plays: map[*file]bool{}, recent: map[string]*file{}, recAt: map[string]time.Time{}}
 	m.ctx, m.end = context.WithCancel(context.Background())
-	m.pw = &Power{b: be, timeout: dur(cfg.WakeTimeoutSecs), idle: dur(cfg.IdleSeconds),
+	m.pw = &Power{b: be, name: cfg.SourceName, timeout: dur(cfg.WakeTimeoutSecs), idle: dur(cfg.IdleSeconds),
 		poll: min(time.Second, max(dur(cfg.WakeTimeoutSecs)/200, 5*time.Millisecond)), onOnline: m.onOnline, bootEst: 2 * time.Minute}
 	var boot float64
 	if st.readJSON("boot.json", &boot) == nil && boot > 0 {

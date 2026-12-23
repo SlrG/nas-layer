@@ -52,6 +52,12 @@ func NewSMBBackend(c *SMBConfig) (*SMBBackend, error) {
 	if c.Port != 0 {
 		b.Addr = net.JoinHostPort(c.Host, fmt.Sprint(c.Port))
 	}
+	if b.Broadcast == "" {
+		b.Broadcast = "255.255.255.255"
+	}
+	if _, _, err := net.SplitHostPort(b.Broadcast); err != nil {
+		b.Broadcast = net.JoinHostPort(b.Broadcast, "9")
+	}
 	if c.MAC != "" {
 		m, err := net.ParseMAC(c.MAC)
 		if err != nil {

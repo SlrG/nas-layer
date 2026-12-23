@@ -11,6 +11,7 @@ import (
 // Power kennt den Zustand der Quelle, weckt sie bei Bedarf und lässt sie los.
 type Power struct {
 	b        Backend
+	name     string // Anzeigename der Quelle
 	timeout  time.Duration
 	idle     time.Duration
 	poll     time.Duration
@@ -82,7 +83,7 @@ func (p *Power) connect(ch chan struct{}, wake bool) {
 		p.mu.Lock()
 		p.started = start
 		p.mu.Unlock()
-		log.Print("NAS_MOff_Store ist aus, wecke")
+		log.Printf("%s ist aus, wecke", p.name)
 		for !ok && ctx.Err() == nil {
 			if time.Since(last) > 30*time.Second {
 				if err := p.b.Wake(); err != nil {
@@ -93,7 +94,7 @@ func (p *Power) connect(ch chan struct{}, wake bool) {
 			time.Sleep(p.poll)
 			ok = p.b.Online(ctx)
 		}
-		log.Printf("NAS_MOff_Store erreichbar: %v nach %.1f s", ok, time.Since(start).Seconds())
+		log.Printf("%s erreichbar: %v nach %.1f s", p.name, ok, time.Since(start).Seconds())
 		p.mu.Lock()
 		p.started = time.Time{}
 		if ok {
@@ -140,7 +141,7 @@ func (p *Power) idleLoop(ctx context.Context) {
 			}
 			p.mu.Unlock()
 			if do {
-				log.Print("Nichts mehr zu tun, Verbindung zu NAS_MOff_Store getrennt")
+				log.Printf("Nichts mehr zu tun, Verbindung zu %s getrennt", p.name)
 			}
 		}
 	}

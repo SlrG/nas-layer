@@ -1,10 +1,14 @@
 package main
 
 import (
+	"bytes"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"io"
 	"os"
 	"path"
+	"path/filepath"
 	"strings"
 	"time"
 )
@@ -63,10 +67,45 @@ func DefaultConfig() Config {
 func LoadConfig(p string) (Config, error) {
 	c := DefaultConfig()
 	b, err := os.ReadFile(p)
-	if err == nil {
-		err = json.Unmarshal(b, &c)
+	if err != nil {
+		return c, err
 	}
-	return c, err
+	d := json.NewDecoder(bytes.NewReader(b))
+	d.DisallowUnknownFields() // Tippfehler sollen auffallen
+	if err := d.Decode(&c); err != nil {
+		return c, fmt.Errorf("%s: %w", p, err)
+	}
+	if err := c.check(); err != nil {
+		return c, fmt.Errorf("%s: %w", p, err)
+	}
+	return c, nil
+}
+
+// check meldet alle fehlenden oder unsinnigen Angaben auf einmal.
+func (c *Config) check() error {
+	var errs []error
+	need := func(ok bool, msg string) {
+		if !ok {
+			errs = append(errs, errors.New(msg))
+		}
+	}
+	need(c.Cache != "", "cache fehlt (Ordner für den Cache)")
+	need(c.Mount != "", "mount fehlt (Ordner, unter dem das Laufwerk erscheint)")
+	if c.SMB != nil {
+		need(c.SMB.Host != "", "smb.host fehlt")
+		need(c.SMB.Share != "", "smb.share fehlt")
+		need(c.SMB.Credentials != "", "smb.credentials fehlt")
+	} else {
+		need(c.Source != "", "smb oder source fehlt (woher die Dateien kommen)")
+	}
+	if c.Cache != "" && c.Mount != "" {
+		a, _ := filepath.Abs(c.Cache)
+		m, _ := filepath.Abs(c.Mount)
+		need(!inside(a, m) && !inside(m, a), "cache und mount dürfen nicht ineinander liegen")
+	}
+	need(c.LimitGB > 0, "limit_gb muss größer als 0 sein")
+	need(c.HeadSeconds > 0, "head_seconds muss größer als 0 sein")
+	return errors.Join(errs...)
 }
 
 func dur(s float64) time.Duration { return time.Duration(s * float64(time.Second)) }
