@@ -254,6 +254,29 @@ func (u *Neu) mine(p string) error {
 	return nil
 }
 
+// unlink löscht eine Datei, weil ein Programm es über das Laufwerk verlangt.
+func (u *Neu) unlink(p string) error {
+	if e, ok := u.m.look(p); ok && e.ino == 0 {
+		return u.m.ren.unlink(p)
+	}
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	if err := u.mine(p); err != nil {
+		return err
+	}
+	if st, ok := u.lstat(p); !ok || st.IsDir() {
+		return syscall.EISDIR
+	}
+	if u.m.cfg.NoDelete {
+		return syscall.EPERM
+	}
+	if u.begun[p] { // auf dem NAS liegt schon ein Teil
+		return syscall.EBUSY
+	}
+	log.Printf("Über das Laufwerk gelöscht, noch nicht übertragen: %q", p)
+	return u.root.Remove(p)
+}
+
 func (u *Neu) rmdir(p string) error {
 	if e, ok := u.m.look(p); ok && e.ino == 0 && e.Dir {
 		return u.m.ren.rmdir(p)

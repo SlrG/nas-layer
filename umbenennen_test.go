@@ -63,7 +63,6 @@ func TestUmbenennen(t *testing.T) {
 	e.will("hin", os.Rename(w+"Anime/Alt/1.mkv", w+"Anime/Alt/9.mkv"), nil)
 	e.will("und zurück", os.Rename(w+"Anime/Alt/9.mkv", w+"Anime/Alt/1.mkv"), nil)
 	e.will("ersetzen", os.Rename(w+"Anime/Alt/1.mkv", w+"Anime/Alt/4.mkv"), syscall.EEXIST)
-	e.will("löschen", os.Remove(w+"Anime/Alt/4.mkv"), syscall.EPERM)
 	e.offen(4, 0)
 	b := make([]byte, 16)
 	if _, err := offen.ReadAt(b, 4<<20); err != nil || string(b) != gross[:16] {
@@ -176,4 +175,68 @@ func TestUmbenennenUndNeues(t *testing.T) {
 	e.offen(0, 0)
 	e.liste(e.nas, "Anime/Alt", "1 ALT.mkv", "1.mkv")
 	e.liste(e.neu, "")
+}
+
+// Was ein Programm löscht, ist im Layer sofort weg und auf dem NAS, sobald es an ist.
+func TestLoeschen(t *testing.T) {
+	e := neuesLaufwerk(t)
+	for _, n := range []string{"2", "3", "4", "5"} {
+		e.legt(e.nas, "Anime/Alt/"+n+".mkv", "alt "+n)
+	}
+	e.legt(e.nas, "Anime/Weg/x.mkv", "x")
+	if err := e.m.Sync(true); err != nil {
+		t.Fatal(err)
+	}
+	e.ist(e.ro, "Anime/Alt/2.mkv", "alt 2") // im Cache
+	w := e.rw + "/Anime/"
+	e.zu()
+	e.fest = true
+	e.start()
+	e.will("Schalter", os.Remove(w+"Alt/2.mkv"), syscall.EPERM)
+	e.legt(e.rw, "Anime/Alt/neu.mkv", "neu")
+	e.will("Schalter, Neues", os.Remove(w+"Alt/neu.mkv"), syscall.EPERM)
+	e.will("Ordner bleibt nutzbar", os.Rename(w+"Alt/neu.mkv", w+"Alt/neu 2.mkv"), nil)
+	e.zu()
+	e.fest = false
+	e.start()
+	e.will("Neues", os.Remove(w+"Alt/neu 2.mkv"), nil)
+	e.stop()
+	e.will("nur lesen", os.Remove(e.ro+"/Anime/Alt/2.mkv"), syscall.EROFS)
+	e.will("fremder Ordner", os.Remove(e.rw+"/Filme/F/f.mkv"), syscall.EROFS)
+	e.will("löschen", os.Remove(w+"Alt/2.mkv"), nil)
+	e.will("noch einmal", os.Remove(w+"Alt/2.mkv"), syscall.ENOENT)
+	e.will("umbenennen", os.Rename(w+"Alt/3.mkv", w+"Alt/drei.mkv"), nil)
+	e.will("dann löschen", os.Remove(w+"Alt/drei.mkv"), nil)
+	e.will("Platz nehmen", os.Rename(w+"Alt/4.mkv", w+"Alt/2.mkv"), nil)
+	e.will("Ordner leeren", errors.Join(os.Remove(w+"Weg/x.mkv"), os.Remove(w+"Weg")), nil)
+	e.will("geändert", os.Remove(w+"Alt/5.mkv"), nil)
+	e.legt(e.rw, "Anime/Alt/3.mkv", "neue Fassung")
+	sicht := func(d string, namen ...string) {
+		t.Helper()
+		e.liste(d, "Anime", "Alt")
+		e.liste(d, "Anime/Alt", namen...)
+		e.ist(d, "Anime/Alt/2.mkv", "alt 4")
+		e.ist(d, "Anime/Alt/3.mkv", "neue Fassung")
+	}
+	time.Sleep(1100 * time.Millisecond)
+	sicht(e.ro, "1.mkv", "2.mkv", "3.mkv")
+	e.zu()
+	e.start()
+	sicht(e.rw, "1.mkv", "2.mkv", "3.mkv")
+	e.ist(e.nas, "Anime/Alt/2.mkv", "alt 2")
+	e.legt(e.nas, "Anime/Alt/5.mkv", "auf dem NAS geändert")
+
+	e.an()
+	e.m.be.Disconnect()
+	e.nachholen()
+	e.offen(0, 1)
+	e.umzug(0)
+	time.Sleep(1100 * time.Millisecond)
+	for _, d := range []string{e.nas, e.ro, e.rw} {
+		sicht(d, "1.mkv", "2.mkv", "3.mkv", "5.mkv")
+		e.ist(d, "Anime/Alt/5.mkv", "auf dem NAS geändert")
+	}
+	if err := e.m.checkUsed(); err != nil {
+		t.Error(err)
+	}
 }

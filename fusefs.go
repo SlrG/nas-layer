@@ -16,7 +16,7 @@ import (
 
 // node ist ein Ordner oder eine Datei im Mount. Das normale Laufwerk wird mit
 // "ro" eingebunden. Schreiben geht nur mit rw und nur über Neu: Was auf dem NAS
-// liegt, lässt sich auch dort weder ändern noch löschen, nur umbenennen (Renamer).
+// liegt, lässt sich auch dort nicht ändern, nur umbenennen und löschen (Renamer).
 type node struct {
 	fs.Inode
 	m  *Manager
@@ -242,12 +242,12 @@ func (n *node) Mkdir(ctx context.Context, name string, mode uint32, out *fuse.En
 	return n.child(ctx, e, out), 0
 }
 
-// Unlink gibt es absichtlich nicht: Über das Laufwerk wird keine Datei gelöscht.
+// Unlink: nur auf dem beschreibbaren Laufwerk und nur, was ein Programm löschen will.
 func (n *node) Unlink(ctx context.Context, name string) syscall.Errno {
 	if !n.rw {
 		return syscall.EROFS
 	}
-	return syscall.EPERM
+	return fs.ToErrno(n.m.neu.unlink(join(n.path(), name)))
 }
 
 func (n *node) Rmdir(ctx context.Context, name string) syscall.Errno {

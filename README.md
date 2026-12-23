@@ -77,6 +77,7 @@ Der Nutzer sollte auf dem NAS nur Leserechte haben.
 | `workers` | gleichzeitige Ladeaufträge | 3 |
 | `listen` | Statusseite, ohne Anmeldung, deshalb nur lokal | aus |
 | `notice_listen` | Wartehinweis `/wait` fürs Heimnetz | aus |
+| `no_delete` | Schalter: keine Datei wird gelöscht, egal welches Programm es verlangt. Auch Reste und Sicherungen nach einem Import bleiben. Der Umzug aufs große NAS läuft weiter: Die lokale Fassung verschwindet, wenn die Prüfsumme der Kopie stimmt | aus |
 | `dav_listen`, `dav_credentials` | WebDAV und dessen Zugangsdatei | aus, ohne Passwort |
 
 Ohne `smb` dient der lokale Ordner `source` als simuliertes NAS (`sim_boot_seconds` =
@@ -126,7 +127,10 @@ schreibgeschützt.
   wieder der alte. `/status` nennt den Grund unter `rename_problems`.
 - Leere Ordner lassen sich entfernen. Ganze Ordner auf dem großen NAS lassen sich nicht
   umbenennen, nur die Dateien darin.
-- Dateien lassen sich über das Laufwerk nicht löschen, vorhandene auch nicht ändern.
+- **Löscht ein Programm hier eine Datei, wird sie auch auf dem großen NAS gelöscht**, sobald es an
+  ist. Zurück geht es nur über Snapshots oder den Papierkorb des NAS. Mit `"no_delete": true`
+  ist das abgeschaltet. Während einer Übertragung meldet das Laufwerk „beschäftigt“.
+- Der Inhalt vorhandener Dateien lässt sich nicht ändern.
 - Übertragen wird erst, wenn eine Datei zehn Minuten unverändert ist (`settle_seconds`).
 - Ohne `import` (siehe unten) erkennt nas-layer nicht, ob ein Programm mitten im Kopieren
   abgebrochen hat, und überträgt dann auch eine halbe Datei.
@@ -150,8 +154,19 @@ Ebenfalls optional und **noch in Erprobung**, braucht `write`.
 5. Ist alles geprüft angekommen, wird die Sicherung der ganzen Serie gelöscht, samt Bildern und
    Textdateien. Fehlt etwas, bleibt sie vollständig liegen, und `/status` nennt den Grund.
 
+Shoko übernimmt zum Beispiel keine Folge, die schon genau so in der Sammlung liegt. nas-layer
+fragt Shoko dann nach der Ursache:
+
+| Ursache | Was geschieht |
+|---|---|
+| genau diese Datei ist schon in der Sammlung | Frage: löschen oder behalten |
+| eine andere Fassung der Folge ist schon da und Shoko übernimmt die neue nicht | Frage nach `warn_hours` (2) |
+| Folge ist verschwunden, es gibt nur noch die Sicherung | Frage nach `warn_hours`, `keep` behält die Sicherung |
+| Shoko kann die Folge nicht zuordnen oder nicht verschieben | Meldung nach `warn_hours`, kein Angebot zum Löschen |
+
 Lässt Shoko etwas in `from` liegen, entscheidest du. Bis dahin bleibt auch die Sicherung.
-`/status` nennt unter `rests`, worum es geht. `delete` löscht die Reste, `keep` behält sie:
+`/status` nennt unter `rests`, worum es geht, und unter `why` den Grund. `delete` löscht die Reste
+und die Sicherung, `keep` behält die Reste:
 
 ```sh
 curl -H 'Content-Type: application/json' -d '{"name":"Serie","do":"delete"}' http://127.0.0.1:8095/import/decide

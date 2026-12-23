@@ -20,12 +20,14 @@ import (
 // change ist eine Änderung an Vorhandenem, die auf dem NAS noch aussteht.
 type change struct {
 	From        string
-	To          string // leer: From ist ein leerer Ordner und soll weg
+	To          string // leer: From soll weg, ein leerer Ordner oder mit Delete eine Datei
+	Delete      bool   `json:",omitempty"`
 	Size, MTime int64  // daran wird die Datei auf dem NAS wiedererkannt
 }
 
-// Renamer merkt sich Umbenennungen von Dateien, die schon auf dem NAS liegen.
-// Im Layer gilt der neue Name sofort, auf dem NAS wird er nachgeholt, sobald es
+// Renamer merkt sich, was ein Programm über das beschreibbare Laufwerk an Dateien
+// umbenennt oder löscht, die schon auf dem NAS liegen. Von sich aus löscht hier
+// nichts. Im Layer gilt es sofort, auf dem NAS wird er nachgeholt, sobald es
 // an ist. Er steht als Backend vor dem echten: Bis dahin wird beim Lesen der
 // neue Name in den alten übersetzt und beim Auflisten der alte in den neuen.
 //
@@ -80,15 +82,19 @@ func (r *Renamer) List(ctx context.Context) ([]FileInfo, error) {
 	if err != nil {
 		return nil, err
 	}
-	return r.apply(idx), nil
+	return r.apply(idx, false), nil
 }
 
 // apply zeigt eine Dateiliste so, wie sie nach allen Änderungen aussieht. Was
-// schon ausgeführt ist oder nicht mehr passt, bleibt unverändert.
-func (r *Renamer) apply(idx []FileInfo) []FileInfo {
+// schon ausgeführt ist oder nicht mehr passt, bleibt unverändert. saved: idx ist
+// die gespeicherte Liste, in der höchstens die letzte Änderung noch fehlt.
+func (r *Renamer) apply(idx []FileInfo, saved bool) []FileInfo {
 	r.mu.Lock()
 	list := slices.Clone(r.list)
 	r.mu.Unlock()
+	if saved {
+		list = slices.DeleteFunc(list, r.reused)
+	}
 	if len(list) == 0 {
 		return idx
 	}
@@ -96,19 +102,27 @@ func (r *Renamer) apply(idx []FileInfo) []FileInfo {
 	for _, fi := range idx {
 		have[fi.Path] = fi
 	}
-	for _, c := range list {
+	try := func(c change) bool {
 		fi, ok := have[c.From]
+		if c.Delete {
+			if ok && c.is(fi) {
+				delete(have, c.From)
+				return true
+			}
+			return false
+		}
 		if c.To == "" {
 			if ok && fi.Dir && !slices.ContainsFunc(idx, func(x FileInfo) bool {
 				_, still := have[x.Path]
 				return still && strings.HasPrefix(x.Path, c.From+"/")
 			}) {
 				delete(have, c.From)
+				return true
 			}
-			continue
+			return false
 		}
 		if _, taken := have[c.To]; !ok || taken || !c.is(fi) {
-			continue
+			return false
 		}
 		delete(have, c.From)
 		fi.Path = c.To
@@ -118,6 +132,15 @@ func (r *Renamer) apply(idx []FileInfo) []FileInfo {
 				have[d] = FileInfo{Path: d, MTime: fi.MTime, Dir: true}
 			}
 		}
+		return true
+	}
+	for more := true; more; { // eine Änderung kann der nächsten erst Platz machen
+		more = false
+		list = slices.DeleteFunc(list, func(c change) bool {
+			done := try(c)
+			more = more || done
+			return done
+		})
 	}
 	out := make([]FileInfo, 0, len(have))
 	for _, fi := range have {
@@ -127,12 +150,26 @@ func (r *Renamer) apply(idx []FileInfo) []FileInfo {
 	return out
 }
 
+// reused: Das Gelöschte ist im Layer sicher schon ausgetragen, denn unter seinem
+// Namen steht dort inzwischen eine umbenannte Datei.
+func (r *Renamer) reused(c change) bool {
+	return c.Delete && slices.ContainsFunc(r.list, func(x change) bool { return x.To == c.From })
+}
+
 func (c *change) is(fi FileInfo) bool { return !fi.Dir && fi.Size == c.Size && fi.MTime == c.MTime }
 
 // restore gleicht nach einem Absturz die Cache-Kopien an.
 func (r *Renamer) restore(have map[string]*file) {
 	for _, c := range r.list {
 		f := have[c.From]
+		if r.reused(c) {
+			continue
+		}
+		if c.Delete && f != nil && c.is(f.info()) {
+			r.m.st.drop(f)
+			delete(have, c.From)
+			continue
+		}
 		if c.To == "" || f == nil || have[c.To] != nil || !c.is(f.info()) {
 			continue
 		}
@@ -202,7 +239,7 @@ func (r *Renamer) rename(from, to string) error {
 	case i >= 0:
 		r.list[i].To = to
 	default:
-		r.list = append(r.list, change{from, to, fi.Size, fi.MTime})
+		r.list = append(r.list, change{From: from, To: to, Size: fi.Size, MTime: fi.MTime})
 	}
 	err := r.save()
 	if err != nil {
@@ -222,6 +259,55 @@ func (r *Renamer) rename(from, to string) error {
 	}
 	if m.imp != nil {
 		m.imp.renamed(from, to)
+	}
+	return nil
+}
+
+// unlink löscht eine Datei, die auf dem NAS liegt, weil ein Programm es über das
+// beschreibbare Laufwerk verlangt.
+func (r *Renamer) unlink(p string) error {
+	m, u := r.m, r.m.neu
+	m.syncMu.Lock()
+	defer m.syncMu.Unlock()
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	e, ok := m.look(p)
+	if !ok {
+		return syscall.ENOENT
+	}
+	if e.Dir {
+		return syscall.EISDIR
+	}
+	if m.cfg.NoDelete {
+		return syscall.EPERM
+	}
+	if e.f == nil || !u.covers(p) {
+		return syscall.EROFS
+	}
+	fi := e.f.info()
+	c := change{From: p, Delete: true, Size: fi.Size, MTime: fi.MTime}
+	r.mu.Lock()
+	old := slices.Clone(r.list)
+	if i := slices.IndexFunc(r.list, func(x change) bool { return x.To == p }); i >= 0 {
+		c.From = r.list[i].From // auf dem NAS noch unter dem alten Namen
+		r.list[i] = c
+	} else {
+		r.list = append(r.list, c)
+	}
+	err := r.save()
+	if err != nil {
+		r.list = old
+	}
+	r.pause, r.next = 0, time.Time{}
+	r.mu.Unlock()
+	if err != nil {
+		return err
+	}
+	log.Printf("Über das Laufwerk gelöscht: %q", p)
+	m.unlist(p)
+	m.unreserve(m.st.drop(e.f))
+	if err := m.saveIndex(); err != nil {
+		log.Printf("Dateiliste speichern: %v", err)
 	}
 	return nil
 }
@@ -267,7 +353,7 @@ func (r *Renamer) rmdir(p string) error {
 func (r *Renamer) blocks(p string) bool {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	return slices.ContainsFunc(r.list, func(c change) bool { return c.To != "" && strings.EqualFold(c.From, p) })
+	return slices.ContainsFunc(r.list, func(c change) bool { return (c.To != "" || c.Delete) && strings.EqualFold(c.From, p) })
 }
 
 func (r *Renamer) due(now time.Time) bool {
@@ -284,10 +370,13 @@ func (r *Renamer) run(ctx context.Context, b *SMBBackend) error {
 		return err
 	}
 	sh = sh.WithContext(ctx)
-	refresh, stuck := false, false
+	refresh, stuck, moved := false, false, false
 	for i := 0; ; {
 		r.m.syncMu.Lock() // hält Abgleich und weitere Umbenennungen fern
 		r.mu.Lock()
+		if i >= len(r.list) && stuck && moved { // vielleicht ist jetzt Platz
+			i, stuck, moved = 0, false, false
+		}
 		if i >= len(r.list) {
 			r.mu.Unlock()
 			r.m.syncMu.Unlock()
@@ -308,13 +397,14 @@ func (r *Renamer) run(ctx context.Context, b *SMBBackend) error {
 			}
 			delete(r.problems, c.From)
 			refresh = refresh || err != nil
+			moved = true
 		} else {
 			i++
 			stuck = true
 		}
 		if err != nil {
 			if r.problems[c.From] != err.Error() {
-				log.Printf("Umbenennen von %q in %q: %v", c.From, c.To, err)
+				log.Printf("Nachholen auf dem NAS, %q nach %q: %v", c.From, c.To, err)
 			}
 			r.problems[c.From] = err.Error()
 		}
@@ -339,6 +429,22 @@ func (r *Renamer) do(sh *smb2.Share, c change) (done bool, err error) {
 	st, err := sh.Stat(win(c.From))
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return false, offline(err)
+	}
+	if c.Delete {
+		if err != nil {
+			return true, nil // schon weg
+		}
+		if !c.is(FileInfo{Size: st.Size(), MTime: st.ModTime().UnixNano(), Dir: st.IsDir()}) {
+			return true, errors.New("die Datei wurde inzwischen auf dem NAS verändert und deshalb nicht gelöscht")
+		}
+		if b, ok := r.Backend.(*SMBBackend); ok {
+			b.letGo(c.From)
+		}
+		if err := sh.Remove(win(c.From)); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return false, offline(err)
+		}
+		log.Printf("Auf dem NAS gelöscht: %q", c.From)
+		return true, nil
 	}
 	if c.To == "" {
 		if err == nil && st.IsDir() {

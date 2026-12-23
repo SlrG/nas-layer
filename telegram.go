@@ -196,6 +196,13 @@ func (g *Telegram) notes() map[string]*sentNote {
 		}
 		if len(i.Rests) > 0 {
 			t := fmt.Sprintf("%s ist vollständig importiert. Übrig geblieben: %d %s", name, len(i.Rests), map[bool]string{true: "Datei", false: "Dateien"}[len(i.Rests) == 1])
+			if len(i.Why) > 0 {
+				t = name + " ist fertig, aber nicht alles wurde übernommen."
+				if i.Arrived == 0 {
+					t = "Von " + name + " wurde nichts übernommen."
+				}
+				t += "\n" + strings.Join(i.Why, "\n") + "\nEs geht um:"
+			}
 			if !g.c.HideNames {
 				for k, r := range i.Rests {
 					if k == 20 {
@@ -206,13 +213,16 @@ func (g *Telegram) notes() map[string]*sentNote {
 				}
 			}
 			t += "\nWas soll damit geschehen?"
-			add(&sentNote{Text: t, Name: i.Name, Rests: i.Rests}, append([]string{"rests", i.Name}, i.Rests...)...)
+			if len(i.Why) > 0 {
+				t += " Löschen entfernt auch die Sicherung."
+			}
+			add(&sentNote{Text: t, Name: i.Name, Rests: i.Rests}, slices.Concat([]string{"rests", i.Name}, i.Why, i.Rests)...)
 		}
 	}
 	for p, e := range s.RenameProblems {
-		t := "Eine Datei lässt sich auf dem NAS nicht umbenennen."
+		t := "Eine Änderung ließ sich auf dem NAS nicht nachholen."
 		if !g.c.HideNames {
-			t = "„" + short(p, 300) + "“ lässt sich auf dem NAS nicht umbenennen.\n" + short(e, 600)
+			t = "„" + short(p, 300) + "“: Die Änderung ließ sich auf dem NAS nicht nachholen.\n" + short(e, 600)
 		}
 		add(&sentNote{Text: t}, "rename", p, e)
 	}

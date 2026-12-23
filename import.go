@@ -70,9 +70,15 @@ type batch struct {
 	Items    []*item
 	Decision string // Antwort des Nutzers zu den Resten: delete oder keep
 	Kept     bool   // Sicherung ist weg, die Reste im Eingang bleiben auf Wunsch
+	Gone     bool   // manche Folgen gibt es nur noch in der Sicherung
 
 	problem string
-	rests   []string // darüber muss der Nutzer entscheiden
+	rests   []string  // darüber muss der Nutzer entscheiden
+	why     []string  // warum Folgen nicht in der Sammlung sind
+	sig     string    // zuletzt festgestellte Ursachen
+	since   time.Time // seitdem unverändert
+	looked  time.Time
+	settled bool
 	tryAt   time.Time
 }
 
@@ -501,25 +507,12 @@ func (i *Import) advance(b *batch, now time.Time) string {
 		items[k] = *x
 	}
 	i.mu.Unlock()
-	late := now.Sub(b.Scanned) > dur(i.c.WarnHours*3600)
-	var unsorted, waiting int
-	for k := range items {
-		if x := &items[k]; isVideo(x.Path) && !i.arrived(x) {
-			waiting++
-			if x.Dest == "" {
-				unsorted++
-			}
+	if b.Decision == "" {
+		if p, wait := i.waitFor(b, items, now); wait {
+			return p
 		}
 	}
-	if waiting > 0 {
-		if late && unsorted > 0 {
-			if unsorted == 1 {
-				return "Eine Folge hat Shoko noch nicht einsortiert"
-			}
-			return fmt.Sprintf("%d Folgen hat Shoko noch nicht einsortiert", unsorted)
-		}
-		return ""
-	}
+	waiting := 0
 	// Alle Folgen sind da: Untertitel und Schriften nachziehen.
 	var trouble []string
 	for k := range items {
@@ -532,6 +525,10 @@ func (i *Import) advance(b *batch, now time.Time) string {
 			continue // unterwegs
 		}
 		dest, err := i.destFor(x, items)
+		if err == nil && dest == "" { // die Folge selbst wurde nicht übernommen
+			waiting--
+			continue
+		}
 		if err == nil {
 			err = i.bring(b, k, dest)
 		}
@@ -547,9 +544,22 @@ func (i *Import) advance(b *batch, now time.Time) string {
 	}
 	rests := i.restsOf(b, b.Items)
 	i.mu.Lock()
+	if b.Gone { // nur noch in der Sicherung: nie ungefragt löschen
+		for k := range items {
+			if x := &items[k]; isVideo(x.Path) && !i.arrived(x) && !slices.Contains(rests, x.Path) {
+				rests = append(rests, x.Path)
+			}
+		}
+	}
+	if i.m.cfg.NoDelete && b.Decision == "" { // nichts zu fragen, alles bleibt
+		b.Decision = "keep"
+		if len(rests) > 0 {
+			log.Printf("Import %q: Übrig im Eingang, Löschen ist abgeschaltet: %q", b.Name, rests)
+		}
+	}
 	ask := len(rests) > 0 && b.Decision == ""
 	if ask && b.rests == nil {
-		log.Printf("Import %q vollständig. Übrig im Eingang, bitte entscheiden: %q", b.Name, rests)
+		log.Printf("Import %q fertig, bitte entscheiden: %q %s", b.Name, rests, strings.Join(b.why, " "))
 	}
 	if b.rests = nil; ask {
 		b.rests = rests
@@ -557,6 +567,17 @@ func (i *Import) advance(b *batch, now time.Time) string {
 	do := b.Decision
 	i.mu.Unlock()
 	if ask {
+		return ""
+	}
+	if i.m.cfg.NoDelete || do == "keep" && b.Gone { // die Sicherung bleibt ebenfalls
+		i.mu.Lock()
+		defer i.mu.Unlock()
+		b.Kept = true
+		if err := i.store(b); err != nil {
+			b.Kept = false
+			return err.Error()
+		}
+		log.Printf("Import %q abgeschlossen, die Sicherung bleibt liegen", b.Name)
 		return ""
 	}
 	if do == "delete" {
@@ -568,6 +589,53 @@ func (i *Import) advance(b *batch, now time.Time) string {
 		return "Sicherung bleibt liegen: " + err.Error()
 	}
 	return ""
+}
+
+// waitFor klärt, ob noch Folgen fehlen. wait: Es geht noch nicht weiter.
+func (i *Import) waitFor(b *batch, items []item, now time.Time) (problem string, wait bool) {
+	all := true
+	for k := range items {
+		if x := &items[k]; isVideo(x.Path) && !i.arrived(x) {
+			all = false
+		}
+	}
+	if all {
+		b.settled = false
+		i.mu.Lock()
+		b.why = nil
+		i.mu.Unlock()
+		return "", false
+	}
+	late := now.Sub(b.Scanned) > dur(i.c.WarnHours*3600)
+	pause := dur(i.c.SettleSeconds)
+	if !b.looked.IsZero() && now.Sub(b.looked) < min(pause, 30*time.Second) {
+		return b.problem, !b.settled
+	}
+	b.looked = now
+	why, ask, gone := i.missing(b, items, now)
+	if sig := strings.Join(why, "\n"); sig != b.sig || b.since.IsZero() {
+		b.sig, b.since = sig, now
+	}
+	// Shoko verschiebt kurz nach dem Zuordnen. Nur ein Duplikat ist eindeutig,
+	// alles andere kann noch werden.
+	sure := len(why) == 1 && strings.Contains(why[0], "schon genau so")
+	b.settled = ask && len(why) > 0 && (late || sure && now.Sub(b.since) >= 2*pause)
+	if !b.settled {
+		if late && !ask {
+			return strings.Join(why, ". "), true
+		}
+		return "", true
+	}
+	i.mu.Lock()
+	b.why = why
+	if b.Gone != gone {
+		b.Gone = gone
+		if err := i.store(b); err != nil {
+			log.Printf("Import %q: %v", b.Name, err)
+		}
+	}
+	i.mu.Unlock()
+	return "", false
 }
 
 func stem(p string) string { b := path.Base(p); return strings.TrimSuffix(b, path.Ext(b)) }
@@ -584,6 +652,9 @@ func (i *Import) destFor(x *item, items []item) (string, error) {
 			continue
 		}
 		if fontExt[ext(x.Path)] {
+			if v.Dest == "" {
+				continue
+			}
 			return join(i.seriesDir(v.Dest), "Fonts/"+base), nil
 		}
 		s := stem(v.Path)
@@ -599,6 +670,9 @@ func (i *Import) destFor(x *item, items []item) (string, error) {
 		} else if score == best {
 			n++
 		}
+	}
+	if fontExt[ext(x.Path)] || n == 1 && hit.Dest == "" {
+		return "", nil
 	}
 	if n != 1 {
 		return "", errors.New("Untertitel passt zu keiner Folge eindeutig")
@@ -830,6 +904,7 @@ type ImportStatus struct {
 	Arrived int      `json:"arrived"`
 	Problem string   `json:"problem,omitempty"`
 	Rests   []string `json:"rests,omitempty"` // fertig, wartet auf die Entscheidung des Nutzers
+	Why     []string `json:"why,omitempty"`   // warum Folgen nicht übernommen wurden
 }
 
 func (i *Import) Status() []ImportStatus {
@@ -840,7 +915,7 @@ func (i *Import) Status() []ImportStatus {
 		if b.Kept {
 			continue
 		}
-		s := ImportStatus{Name: b.Name, Files: len(b.Items), Problem: b.problem, Rests: b.rests}
+		s := ImportStatus{Name: b.Name, Files: len(b.Items), Problem: b.problem, Rests: b.rests, Why: b.why}
 		for _, x := range b.Items {
 			if i.arrived(x) {
 				s.Arrived++

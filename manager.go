@@ -90,7 +90,7 @@ func NewManager(cfg Config, be Backend) (*Manager, error) {
 	var idx []FileInfo
 	if err := st.readJSON("index.json", &idx); err == nil {
 		if m.ren != nil {
-			idx = m.ren.apply(idx)
+			idx = m.ren.apply(idx, true)
 		}
 		m.setIndex(idx, entries)
 	}

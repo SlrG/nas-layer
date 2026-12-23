@@ -36,6 +36,10 @@ type Config struct {
 	Outbox []OutboxConfig `json:"outbox"` // lokale Ordner, deren Inhalt aufs NAS umzieht
 	Write  *WriteConfig   `json:"write"`  // beschreibbares Laufwerk, fehlt es, ist alles nur lesbar
 
+	// Schalter des Nutzers: Dateien werden nie gelöscht, egal wer es verlangt.
+	// Der Umzug aufs NAS läuft weiter, dabei geht nichts verloren.
+	NoDelete bool `json:"no_delete"`
+
 	Telegram *TelegramConfig `json:"telegram"` // Meldungen und Fragen aufs Handy
 	Import   *ImportConfig   `json:"import"`   // Serien sichern und Shoko anstoßen
 

@@ -22,6 +22,7 @@ type neuEnv struct {
 	zu       func()
 	imp      *ImportConfig
 	tg       *TelegramConfig
+	fest     bool // Löschen verboten
 }
 
 func neuesLaufwerk(t *testing.T, imp ...*ImportConfig) *neuEnv {
@@ -54,7 +55,7 @@ func (e *neuEnv) start() {
 	cfg := testConfig("", e.d+"/cache", e.ro)
 	cfg.SMB = &SMBConfig{Host: "127.0.0.1", Port: e.port, Share: "ziel", Credentials: e.d + "/cred"}
 	cfg.Write = &WriteConfig{Mount: e.rw, Dirs: []string{"Anime"}, New: e.neu, Credentials: e.d + "/cred", SettleSeconds: -1}
-	cfg.Import, cfg.Telegram = e.imp, e.tg
+	cfg.Import, cfg.Telegram, cfg.NoDelete = e.imp, e.tg, e.fest
 	if err := cfg.check(); err != nil {
 		e.t.Fatal(err)
 	}
@@ -143,8 +144,10 @@ func TestNeuSchreiben(t *testing.T) {
 	w := e.rw + "/"
 	e.will("überschreiben", os.WriteFile(w+"Anime/Alt/1.mkv", []byte("x"), 0o644), syscall.EROFS)
 	e.will("kürzen", os.Truncate(w+"Anime/Alt/1.mkv", 0), syscall.EROFS)
-	e.will("löschen", os.Remove(w+"Anime/Alt/1.mkv"), syscall.EPERM)
-	e.will("Neues löschen", os.Remove(w+"Anime/Alt/2.mkv"), syscall.EPERM)
+	e.will("löschen", os.Remove(e.ro+"/Anime/Alt/1.mkv"), syscall.EROFS)
+	e.legt(e.rw, "Anime/Alt/weg.mkv", "weg")
+	e.will("Neues löschen", os.Remove(w+"Anime/Alt/weg.mkv"), nil)
+	e.ist(e.neu, "Anime/Alt/weg.mkv", "")
 	e.will("Filme umbenennen", os.Rename(w+"Filme/F/f.mkv", w+"Filme/F/g.mkv"), syscall.EROFS)
 	e.will("Altes hinausschieben", os.Rename(w+"Anime/Alt/1.mkv", w+"Filme/F/1.mkv"), syscall.EROFS)
 	e.will("Altes auf Neues", os.Rename(w+"Anime/Alt/1.mkv", w+"Anime/Alt/2.mkv"), syscall.EEXIST)
