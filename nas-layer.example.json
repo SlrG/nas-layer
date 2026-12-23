@@ -1,0 +1,13 @@
+{
+  "source": "/tmp/nas-demo/store",
+  "cache": "/tmp/nas-demo/cache",
+  "mount": "/tmp/nas-demo/mnt",
+  "listen": "127.0.0.1:8096",
+  "source_name": "NAS_MOff_Store",
+  "notice_listen": ":8095",
+  "limit_gb": 3640,
+  "head_seconds": 180,
+  "small_mb": 50,
+  "series_seconds": 600,
+  "series_dirs": ["Anime", "AnimeAlt", "Serien", "SerienAlt"]
+}

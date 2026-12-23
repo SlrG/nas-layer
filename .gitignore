@@ -1,0 +1,8 @@
+/nas-layer
+*.json
+!nas-layer.example.json
+# Messergebnisse enthalten Dateinamen
+*.tsv
+*.log
+# Persönliche Hilfsskripte
+/tools/
