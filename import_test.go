@@ -31,6 +31,10 @@ func neuerShoko(t *testing.T) *falscherShoko {
 			io.WriteString(w, a)
 			return
 		}
+		if r.URL.Path == "/api/v3/Queue" && s.kennt[r.URL.Path] != "" {
+			io.WriteString(w, s.kennt[r.URL.Path])
+			return
+		}
 		if strings.HasSuffix(r.URL.Path, "/Hash/ED2K") && r.Header.Get("apikey") == "schluessel" {
 			if a := s.kennt[r.URL.RawQuery]; a != "" {
 				io.WriteString(w, a)
@@ -327,6 +331,15 @@ func TestImportDuplikate(t *testing.T) {
 	}
 	os.Remove(f + "/Weg/1.mkv")
 	os.Remove(f + "/Bleibt/1.mkv")
+	// Solange Shoko etwas zu tun hat, wird gewartet.
+	for k, q := range []string{`{"TotalCount":1,"ScheduledCount":0}`, `{"TotalCount":0,"ScheduledCount":1}`, `{"TotalCount":0,"ScheduledCount":0}`} {
+		s.kennt["/api/v3/Queue"] = q
+		e.m.imp.step(now.Add(time.Duration(15*k+1) * time.Minute))
+		if x := stand("Fremd"); x.Problem != "" {
+			t.Errorf("%s zu früh: %+v", q, x)
+		}
+	}
+	spaet = now.Add(42 * time.Minute) // seit 11 Minuten nichts mehr zu tun
 	e.m.imp.step(spaet)
 	e.problem("Lügt", "erkannt, aber nicht einsortiert")
 	e.problem("Fremd", "nicht zuordnen")

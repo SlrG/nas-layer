@@ -30,7 +30,7 @@ type ImportConfig struct {
 	ShokoKeyFile  string  `json:"shoko_key_file"` // Datei, die nur den API-Schlüssel enthält
 	ShokoFolder   int     `json:"shoko_folder"`   // Nummer des Eingangs in Shoko
 	SettleSeconds float64 `json:"settle_seconds"`
-	WarnHours     float64 `json:"warn_hours"` // danach wird eine nicht einsortierte Folge gemeldet
+	WarnHours     float64 `json:"warn_hours"` // so lange darf Shoko höchstens an einer Folge arbeiten, dann wird sie gemeldet
 }
 
 func (i *ImportConfig) check(c *Config, need func(bool, string)) {
@@ -78,6 +78,7 @@ type batch struct {
 	why     []string  // warum Folgen nicht in der Sammlung sind
 	sig     string    // zuletzt festgestellte Ursachen
 	since   time.Time // seitdem unverändert
+	idle    time.Time // seitdem hat Shoko außerdem nichts mehr zu tun
 	looked  time.Time
 	settled bool
 	tryAt   time.Time
@@ -615,7 +616,17 @@ func (i *Import) waitFor(b *batch, items []item, now time.Time) (problem string,
 	b.looked = now
 	why, ask, gone := i.missing(b, items, now)
 	if sig := strings.Join(why, "\n"); sig != b.sig || b.since.IsZero() {
-		b.sig, b.since = sig, now
+		b.sig, b.since, b.idle = sig, now, time.Time{}
+	}
+	// Ist Shokos Warteschlange eine Weile leer, kommt nichts mehr nach. Sonst
+	// kann es dauern: AniDB lässt nur wenige Abfragen zu und sperrt auch mal.
+	if !late {
+		if !i.shokoIdle() {
+			b.idle = time.Time{}
+		} else if b.idle.IsZero() {
+			b.idle = now
+		}
+		late = !b.idle.IsZero() && now.Sub(b.idle) >= shokoQuiet
 	}
 	// Shoko verschiebt kurz nach dem Zuordnen. Nur ein Duplikat ist eindeutig,
 	// alles andere kann noch werden.

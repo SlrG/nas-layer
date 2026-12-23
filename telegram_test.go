@@ -260,3 +260,59 @@ func TestTelegramAlterKnopf(t *testing.T) {
 	e.m.imp.step(now)
 	e.ist(in, "S", "")
 }
+
+func TestTelegramRuhezeit(t *testing.T) {
+	um := func(h, m int) time.Time { return time.Date(2026, 12, 23, h, m, 0, 0, time.Local) }
+	for _, x := range []struct {
+		s    string
+		h, m int
+		want bool
+	}{
+		{"22:00-08:00", 21, 59, false}, {"22:00-08:00", 22, 0, true}, {"22:00-08:00", 3, 0, true},
+		{"22:00-08:00", 7, 59, true}, {"22:00-08:00", 8, 0, false}, {"12:00-13:30", 13, 0, true},
+		{"12:00-13:30", 13, 30, false}, {"", 3, 0, false},
+	} {
+		if got, err := quietAt(x.s, um(x.h, x.m)); err != nil || got != x.want {
+			t.Errorf("%q um %d:%02d: %v %v", x.s, x.h, x.m, got, err)
+		}
+	}
+	for _, s := range []string{"22-8", "22:00", "22:00-25:00"} {
+		if _, err := quietAt(s, um(1, 0)); err == nil {
+			t.Errorf("%q angenommen", s)
+		}
+	}
+
+	e, _ := importEnv(t)
+	f := &falschesTelegram{}
+	h := httptest.NewServer(f)
+	defer h.Close()
+	e.legt(e.d, "token", "12:geheim\n")
+	os.Chmod(e.d+"/token", 0o600)
+	e.legt(e.imp.Backup, "Halb.tmp/x.mkv", "halb") // Anlass für eine Meldung
+	e.tg = &TelegramConfig{TokenFile: e.d + "/token", ChatID: -100, APIURL: h.URL}
+	e.zu()
+	e.start()
+	e.m.imp.step(time.Now())
+	e.a.scan(time.Now())
+	n := time.Now()
+	e.tg.Quiet = n.Add(-time.Hour).Format("15:04") + "-" + n.Add(time.Hour).Format("15:04")
+	if err := e.m.StartTelegram(20 * time.Millisecond); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(300 * time.Millisecond)
+	f.mu.Lock()
+	k := len(f.gesendet)
+	f.mu.Unlock()
+	if k != 0 {
+		t.Errorf("%d Meldungen in der Ruhezeit", k)
+	}
+	e.zu()
+	e.tg.Quiet = n.Add(time.Hour).Format("15:04") + "-" + n.Add(2*time.Hour).Format("15:04")
+	e.start()
+	e.m.imp.step(time.Now())
+	e.a.scan(time.Now())
+	if err := e.m.StartTelegram(20 * time.Millisecond); err != nil {
+		t.Fatal(err)
+	}
+	f.bis(t, "nach der Ruhezeit", func() bool { return len(f.gesendet) == 1 })
+}

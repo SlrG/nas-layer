@@ -76,6 +76,14 @@ type shokoFile struct {
 	}
 }
 
+const shokoQuiet = 10 * time.Minute
+
+func (i *Import) shokoIdle() bool {
+	var q struct{ TotalCount, ScheduledCount *int } // Laufendes und Gesperrtes, geplante Wiederholungen
+	err := i.askShoko("/api/v3/Queue", &q)
+	return err == nil && q.TotalCount != nil && *q.TotalCount == 0 && (q.ScheduledCount == nil || *q.ScheduledCount == 0)
+}
+
 var errNotKnown = errors.New("Shoko kennt das nicht")
 
 func (i *Import) askShoko(p string, out any) error {

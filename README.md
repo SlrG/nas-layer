@@ -162,9 +162,12 @@ fragt Shoko dann nach der Ursache:
 |---|---|
 | genau diese Datei ist schon in der Sammlung | Frage: löschen oder behalten |
 | dasselbe, aber Shoko löscht Duplikate selbst (`AutomaticallyDeleteDuplicatesOnImport`) | die Sicherung wird entfernt, Frage nur bei übrigen Dateien |
-| eine andere Fassung der Folge ist schon da und Shoko übernimmt die neue nicht | Frage nach `warn_hours` (2) |
-| Folge ist verschwunden, es gibt nur noch die Sicherung | Frage nach `warn_hours`, `keep` behält die Sicherung |
-| Shoko kann die Folge nicht zuordnen oder nicht verschieben | Meldung nach `warn_hours`, kein Angebot zum Löschen |
+| eine andere Fassung der Folge ist schon da und Shoko übernimmt die neue nicht | Frage, sobald Shoko fertig ist |
+| Folge ist verschwunden, es gibt nur noch die Sicherung | Frage, sobald Shoko fertig ist, `keep` behält die Sicherung |
+| Shoko kann die Folge nicht zuordnen oder nicht verschieben | Meldung, sobald Shoko fertig ist, kein Angebot zum Löschen |
+
+Fertig heißt: Shokos Warteschlange ist zehn Minuten lang leer. Spätestens nach `warn_hours` (2) wird
+in jedem Fall gemeldet, zum Beispiel wenn AniDB Shoko gesperrt hat.
 
 Lässt Shoko etwas in `from` liegen, entscheidest du. Bis dahin bleibt auch die Sicherung.
 `/status` nennt unter `rests`, worum es geht, und unter `why` den Grund. `delete` löscht die Reste
@@ -183,6 +186,7 @@ Optional. nas-layer meldet Fehler beim Import und bei der Übertragung und fragt
 "telegram": { "token_file": "telegram.token", "chat_id": 123456789 }
 ```
 
+- `"quiet": "22:00-08:00"` hält neue Nachrichten in dieser Zeit zurück und schickt sie danach.
 - `token_file` enthält nur den Bot-Schlüssel von @BotFather, Rechte 600. Einen Port muss man
   nicht öffnen, nas-layer fragt selbst nach, und nur solange eine Frage offen ist.
 - Antworten gelten nur aus dem Chat `chat_id`. In einer Gruppe darf jedes Mitglied antworten.

@@ -137,6 +137,8 @@ func (c *Config) check() error {
 		c.Import.check(c, need)
 	}
 	if t := c.Telegram; t != nil {
+		_, err := quietAt(t.Quiet, time.Time{})
+		need(err == nil, fmt.Sprint(err))
 		need(t.TokenFile != "" && t.ChatID != 0, "telegram braucht token_file und chat_id")
 	}
 	need(c.LimitGB > 0, "limit_gb muss größer als 0 sein")

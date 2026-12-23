@@ -25,6 +25,7 @@ type TelegramConfig struct {
 	TokenFile string `json:"token_file"` // Datei, die nur den Bot-Schlüssel enthält
 	ChatID    int64  `json:"chat_id"`    // nur aus diesem Chat werden Antworten angenommen
 	HideNames bool   `json:"hide_names"` // keine Serien- und Dateinamen an Telegram geben
+	Quiet     string `json:"quiet"`      // Ruhezeit, z. B. 22:00-08:00: Neues wird erst danach gemeldet
 	APIURL    string `json:"api_url"`    // eigener Bot-API-Server, sonst api.telegram.org
 }
 
@@ -40,12 +41,32 @@ type sentNote struct {
 	Done  bool     // beantwortet
 }
 
+// quietAt: Liegt now (Ortszeit) in der Ruhezeit s, etwa 22:00-08:00?
+func quietAt(s string, now time.Time) (bool, error) {
+	if s == "" {
+		return false, nil
+	}
+	a, b, ok := strings.Cut(s, "-")
+	from, e1 := time.Parse("15:04", strings.TrimSpace(a))
+	to, e2 := time.Parse("15:04", strings.TrimSpace(b))
+	if !ok || e1 != nil || e2 != nil {
+		return false, fmt.Errorf("telegram.quiet: %q bitte wie 22:00-08:00 angeben", s)
+	}
+	min := func(t time.Time) int { return t.Hour()*60 + t.Minute() }
+	f, t, n := min(from), min(to), min(now)
+	if f <= t {
+		return n >= f && n < t, nil
+	}
+	return n >= f || n < t, nil
+}
+
 type Telegram struct {
 	m     *Manager
 	c     TelegramConfig
 	token string
 	http  *http.Client
 	pause time.Duration // nach Fehlern
+	now   func() time.Time
 
 	mu      sync.Mutex
 	state   telegramState
@@ -64,7 +85,7 @@ func (m *Manager) StartTelegram(every time.Duration) error {
 	if m.cfg.Telegram == nil {
 		return nil
 	}
-	g := &Telegram{m: m, c: *m.cfg.Telegram, http: &http.Client{Timeout: 70 * time.Second}, pause: time.Minute, wake: make(chan struct{}, 1)}
+	g := &Telegram{m: m, c: *m.cfg.Telegram, http: &http.Client{Timeout: 70 * time.Second}, pause: time.Minute, now: time.Now, wake: make(chan struct{}, 1)}
 	b, err := os.ReadFile(g.c.TokenFile)
 	if err != nil {
 		return fmt.Errorf("telegram: %w", err)
@@ -295,6 +316,9 @@ func (g *Telegram) notify() error {
 		delete(g.state.Sent, n.ID)
 		g.save()
 		g.mu.Unlock()
+	}
+	if q, _ := quietAt(g.c.Quiet, g.now()); q { // was bis dahin erledigt ist, wird nie gemeldet
+		return nil
 	}
 	for _, n := range fresh {
 		args := map[string]any{"chat_id": g.c.ChatID, "text": n.Text}
