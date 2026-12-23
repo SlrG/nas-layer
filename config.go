@@ -46,7 +46,10 @@ type Config struct {
 	Source string `json:"source"` // Prototyp: lokaler Ordner als simuliertes NAS_MOff_Store
 	Cache  string `json:"cache"`
 	Mount  string `json:"mount"`
-	Listen string `json:"listen"` // Statusseite, z. B. 127.0.0.1:8095
+	// Laufwerke auch für andere Benutzer sichtbar, nötig für eine Samba-Freigabe.
+	// Wer hinein darf, regeln dann der Ordner darüber und die Freigabe.
+	AllowOther bool   `json:"allow_other"`
+	Listen     string `json:"listen"` // Statusseite, z. B. 127.0.0.1:8095
 
 	SourceName     string `json:"source_name"`     // Anzeigename der Quelle
 	DAVListen      string `json:"dav_listen"`      // WebDAV nur lesend, für Kodi, z. B. :8098

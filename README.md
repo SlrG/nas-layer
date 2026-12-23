@@ -78,6 +78,7 @@ Der Nutzer sollte auf dem NAS nur Leserechte haben.
 | `listen` | Statusseite, ohne Anmeldung, deshalb nur lokal | aus |
 | `notice_listen` | Wartehinweis `/wait` fürs Heimnetz | aus |
 | `no_delete` | Schalter: keine Datei wird gelöscht, egal welches Programm es verlangt. Auch Reste und Sicherungen nach einem Import bleiben. Der Umzug aufs große NAS läuft weiter: Die lokale Fassung verschwindet, wenn die Prüfsumme der Kopie stimmt | aus |
+| `allow_other` | Laufwerke auch für andere Benutzer sichtbar. Nötig, wenn Samba sie als Freigabe anbietet. Braucht `user_allow_other` in `/etc/fuse.conf`, bei DSM 7 ist das schon so. Wer hinein darf, regelt dann nur der Ordner darüber und die Freigabe | aus |
 | `dav_listen`, `dav_credentials` | WebDAV und dessen Zugangsdatei | aus, ohne Passwort |
 
 Ohne `smb` dient der lokale Ordner `source` als simuliertes NAS (`sim_boot_seconds` =

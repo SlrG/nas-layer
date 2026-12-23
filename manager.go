@@ -114,6 +114,15 @@ func (m *Manager) Close() {
 	m.end()
 	m.q.close()
 	m.wg.Wait()
+	m.mu.RLock()
+	for _, f := range m.files { // noch offene Dateien, sonst sichert sie release
+		f.mu.Lock()
+		if err := m.st.saveLocked(f); err != nil {
+			log.Printf("Cache-Kopie von %q: %v", f.e.Path, err)
+		}
+		f.mu.Unlock()
+	}
+	m.mu.RUnlock()
 	m.be.Disconnect()
 }
 

@@ -9,6 +9,7 @@ import (
 	"log"
 	"net/http"
 	"os"
+	"os/exec"
 	"os/signal"
 	"syscall"
 	"time"
@@ -127,18 +128,58 @@ func main() {
 	}
 	sig := make(chan os.Signal, 1)
 	signal.Notify(sig, os.Interrupt, syscall.SIGTERM)
+	stop := make(chan struct{})
 	go func() {
-		for range sig {
-			for _, s := range srvs {
-				if err := s.Unmount(); err != nil {
+		<-sig
+		log.Print("Wird beendet")
+		dirs := []string{cfg.Mount}
+		if cfg.Write != nil {
+			dirs = append(dirs, cfg.Write.Mount)
+		}
+		busy := false
+		for i, s := range srvs {
+			if s.Unmount() != nil { // noch benutzt: gleich aus dem Verzeichnisbaum nehmen
+				busy = true
+				if err := detach(dirs[i]); err != nil {
 					log.Printf("Aushängen: %v", err)
 				}
 			}
 		}
+		if busy {
+			log.Print("Ein Laufwerk wird noch benutzt, offene Dateien haben 5 Sekunden Zeit")
+			time.Sleep(5 * time.Second)
+			close(stop)
+		}
 	}()
 	log.Printf("Eingebunden unter %s", cfg.Mount)
-	for _, s := range srvs {
-		s.Wait()
+	gone := make(chan struct{})
+	go func() {
+		for _, s := range srvs {
+			s.Wait()
+		}
+		close(gone)
+	}()
+	select {
+	case <-gone:
+	case <-stop:
 	}
-	m.Close()
+	closed := make(chan struct{})
+	go func() { m.Close(); close(closed) }()
+	select {
+	case <-closed:
+		log.Print("Beendet")
+	case <-time.After(15 * time.Second): // was fehlt, wird beim nächsten Start neu geladen
+		log.Print("Beendet, obwohl noch etwas lief")
+	}
+}
+
+// detach hängt ein benutztes Laufwerk aus. Wer etwas offen hat, behält es noch.
+func detach(dir string) error {
+	var err error
+	for _, x := range []string{"fusermount3", "fusermount"} {
+		if err = exec.Command(x, "-uz", dir).Run(); err == nil {
+			return nil
+		}
+	}
+	return err
 }

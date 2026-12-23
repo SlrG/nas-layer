@@ -116,7 +116,7 @@ func (e *entry) stable() fs.StableAttr {
 
 func (n *node) attr(e entry, a *fuse.Attr) {
 	fillAttr(e.FileInfo, a)
-	if n.rw && n.m.neu.covers(e.Path) && (e.Dir || e.ino != 0) {
+	if n.rw && n.m.neu.covers(e.Path) { // sonst hielte Samba Vorhandenes für schreibgeschützt und unlöschbar
 		a.Mode |= 0o222
 	}
 }
@@ -408,7 +408,7 @@ func MountWrite(m *Manager, dir string) (*fuse.Server, error) { return mount(m, 
 
 func mount(m *Manager, dir string, rw bool) (*fuse.Server, error) {
 	sec := time.Second
-	o := fuse.MountOptions{FsName: "nas-layer", Name: "nas-layer", MaxBackground: 128, MaxReadAhead: int(MB)}
+	o := fuse.MountOptions{FsName: "nas-layer", Name: "nas-layer", MaxBackground: 128, MaxReadAhead: int(MB), AllowOther: m.cfg.AllowOther}
 	if rw {
 		if m.neu == nil {
 			return nil, errors.New("write ist nicht eingerichtet")
