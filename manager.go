@@ -17,14 +17,15 @@ import (
 )
 
 type Manager struct {
-	cfg Config
-	st  *Store
-	be  Backend
-	pw  *Power
-	q   *queue
-	ctx context.Context
-	end context.CancelFunc
-	wg  sync.WaitGroup
+	outbox []*Ausgang // nur beim Start gesetzt
+	cfg    Config
+	st     *Store
+	be     Backend
+	pw     *Power
+	q      *queue
+	ctx    context.Context
+	end    context.CancelFunc
+	wg     sync.WaitGroup
 
 	mu    sync.RWMutex
 	files map[string]*file
@@ -704,12 +705,13 @@ func (m *Manager) WaitInfo() WaitInfo {
 }
 
 type Status struct {
-	Online   bool     `json:"online"`
-	UsedGB   float64  `json:"used_gb"`
-	LimitGB  float64  `json:"limit_gb"`
-	Files    int      `json:"files"`
-	Jobs     int      `json:"jobs"`
-	Watching []string `json:"watching"`
+	Online   bool           `json:"online"`
+	UsedGB   float64        `json:"used_gb"`
+	LimitGB  float64        `json:"limit_gb"`
+	Files    int            `json:"files"`
+	Jobs     int            `json:"jobs"`
+	Watching []string       `json:"watching"`
+	Outbox   []OutboxStatus `json:"outbox,omitempty"`
 }
 
 func (m *Manager) Status() Status {
@@ -719,7 +721,10 @@ func (m *Manager) Status() Status {
 	m.mu.RLock()
 	n := len(m.files)
 	m.mu.RUnlock()
-	s := Status{m.pw.IsOnline(), float64(u) / 1e9, float64(m.limit) / 1e9, n, m.q.size(), []string{}}
+	s := Status{m.pw.IsOnline(), float64(u) / 1e9, float64(m.limit) / 1e9, n, m.q.size(), []string{}, nil}
+	for _, a := range m.outbox {
+		s.Outbox = append(s.Outbox, a.Status())
+	}
 	m.playMu.Lock()
 	for f := range m.plays {
 		s.Watching = append(s.Watching, f.info().Path)

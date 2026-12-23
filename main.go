@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/signal"
 	"syscall"
+	"time"
 )
 
 func main() {
@@ -37,6 +38,9 @@ func main() {
 	}
 	m, err := NewManager(cfg, be)
 	if err != nil {
+		log.Fatal(err)
+	}
+	if err := m.StartOutbox(30 * time.Second); err != nil {
 		log.Fatal(err)
 	}
 	srv, err := Mount(m, cfg.Mount)

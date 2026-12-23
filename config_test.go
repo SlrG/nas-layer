@@ -15,14 +15,17 @@ func TestKonfiguration(t *testing.T) {
 	}
 	p := filepath.Join(t.TempDir(), "c.json")
 	for in, want := range map[string]string{
-		`{"cache":"/a","mount":"/b"}`:                                       "smb oder source",
-		`{"source":"/s","mount":"/b"}`:                                      "cache fehlt",
-		`{"source":"/s","cache":"/a"}`:                                      "mount fehlt",
-		`{"source":"/s","cache":"/a","mount":"/a/b"}`:                       "ineinander",
-		`{"source":"/s","cache":"/a","mount":"/b","limit_bg":5}`:            "limit_bg",
-		`{"source":"/s","cache":"/a","mount":"/b","limit_gb":0}`:            "limit_gb",
-		`{"cache":"/a","mount":"/b","smb":{"host":"x","share":"y"}}`:        "smb.credentials",
-		`{"cache":"/a","mount":"/b","smb":{"share":"y","credentials":"z"}}`: "smb.host",
+		`{"cache":"/a","mount":"/b"}`:                            "smb oder source",
+		`{"source":"/s","mount":"/b"}`:                           "cache fehlt",
+		`{"source":"/s","cache":"/a"}`:                           "mount fehlt",
+		`{"source":"/s","cache":"/a","mount":"/a/b"}`:            "ineinander",
+		`{"source":"/s","cache":"/a","mount":"/b","limit_bg":5}`: "limit_bg",
+		`{"source":"/s","cache":"/a","mount":"/b","outbox":[{"from":"/a/x","to":"d","smb":{"host":"h","share":"s","credentials":"c"}}]}`: "from darf nicht",
+		`{"source":"/s","cache":"/a","mount":"/b","outbox":[{"from":"/x","to":"../","smb":{"host":"h","share":"s","credentials":"c"}}]}`: "to fehlt",
+		`{"source":"/s","cache":"/a","mount":"/b","outbox":[{"from":"/x","to":"d"}]}`:                                                    "smb braucht",
+		`{"source":"/s","cache":"/a","mount":"/b","limit_gb":0}`:                                                                         "limit_gb",
+		`{"cache":"/a","mount":"/b","smb":{"host":"x","share":"y"}}`:                                                                     "smb.credentials",
+		`{"cache":"/a","mount":"/b","smb":{"share":"y","credentials":"z"}}`:                                                              "smb.host",
 	} {
 		os.WriteFile(p, []byte(in), 0o600)
 		if _, err := LoadConfig(p); err == nil || !strings.Contains(err.Error(), want) {

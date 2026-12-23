@@ -82,6 +82,26 @@ Der Nutzer sollte auf dem NAS nur Leserechte haben.
 Ohne `smb` dient der lokale Ordner `source` als simuliertes NAS (`sim_boot_seconds` =
 Hochfahrzeit). Damit lässt sich alles gefahrlos ausprobieren: `nas-layer.example.json`.
 
+## Ausgang: Dateien aufs große NAS umziehen
+
+Optional, standardmäßig aus. Was in einem lokalen Ordner landet, wird übertragen, sobald
+das große NAS ohnehin an ist. Geweckt wird dafür nie.
+
+```json
+"outbox": [{
+  "from": "/pfad/zum/ausgang", "to": "download",
+  "smb": { "host": "nas.example", "share": "video", "credentials": "schreiben.cred" }
+}]
+```
+
+- **Die lokale Datei wird gelöscht**, aber erst, wenn die Kopie zurückgelesen wurde und ihre
+  SHA-256-Prüfsumme stimmt.
+- Auf dem NAS wird nie etwas gelöscht, umbenannt oder überschrieben. Liegt dort schon etwas
+  anderes mit dem Namen, bleiben beide Dateien, wie sie sind. `/status` nennt den Grund.
+- Abgebrochene Übertragungen werden fortgesetzt.
+- Eine Datei muss eine Minute unverändert sein (`settle_seconds`), bevor sie an der Reihe ist.
+- Der Zugang braucht Schreibrechte und sollte deshalb ein eigener Nutzer sein.
+
 ## Dateinamen
 
 Alle Unicode-Zeichen, Emoji und sehr lange Namen werden unverändert durchgereicht, das prüft

@@ -34,6 +34,9 @@ func samba(t *testing.T, src string, port int) (stop func()) {
 		fmt.Fprintf(&b, "%s = %s\n", k, p)
 	}
 	fmt.Fprintf(&b, "log file = %s/log\n[video]\npath = %s\nread only = yes\nvalid users = %s\n", d, src, u.Username)
+	if up := filepath.Join(d, "ziel"); isDir(up) { // nur für den Ausgang beschreibbar
+		fmt.Fprintf(&b, "[ziel]\npath = %s\nread only = no\nvalid users = %s\n", up, u.Username)
+	}
 	os.WriteFile(conf, []byte(b.String()), 0o600)
 	c := exec.Command("pdbedit", "-s", conf, "-a", "-u", u.Username, "-t")
 	c.Stdin = strings.NewReader("geheim\ngeheim\n")
@@ -61,6 +64,8 @@ func samba(t *testing.T, src string, port int) (stop func()) {
 		srv.Wait()
 	}
 }
+
+func isDir(p string) bool { st, err := os.Stat(p); return err == nil && st.IsDir() }
 
 func TestSMBEchterServer(t *testing.T) {
 	d := t.TempDir()

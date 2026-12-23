@@ -33,6 +33,8 @@ type SMBConfig struct {
 type Config struct {
 	SMB *SMBConfig `json:"smb"` // fehlt es, wird NAS_MOff_Store mit source simuliert
 
+	Outbox []OutboxConfig `json:"outbox"` // lokale Ordner, deren Inhalt aufs NAS umzieht
+
 	Source string `json:"source"` // Prototyp: lokaler Ordner als simuliertes NAS_MOff_Store
 	Cache  string `json:"cache"`
 	Mount  string `json:"mount"`
@@ -102,6 +104,20 @@ func (c *Config) check() error {
 		a, _ := filepath.Abs(c.Cache)
 		m, _ := filepath.Abs(c.Mount)
 		need(!inside(a, m) && !inside(m, a), "cache und mount dürfen nicht ineinander liegen")
+	}
+	for i, o := range c.Outbox {
+		n := fmt.Sprintf("outbox %d: ", i+1)
+		need(o.From != "", n+"from fehlt (lokaler Ordner)")
+		need(strings.Trim(path.Clean("/"+o.To), "/") != "", n+"to fehlt (Ordner in der Freigabe)")
+		need(!strings.Contains(o.To, `\`), n+"to bitte mit / statt \\ schreiben")
+		need(o.SMB != nil && o.SMB.Host != "" && o.SMB.Share != "" && o.SMB.Credentials != "", n+"smb braucht host, share und credentials")
+		if o.From != "" {
+			a, _ := filepath.Abs(o.From)
+			for _, x := range []string{c.Cache, c.Mount} {
+				b, _ := filepath.Abs(x)
+				need(x == "" || !inside(a, b) && !inside(b, a), n+"from darf nicht in cache oder mount liegen und umgekehrt")
+			}
+		}
 	}
 	need(c.LimitGB > 0, "limit_gb muss größer als 0 sein")
 	need(c.HeadSeconds > 0, "head_seconds muss größer als 0 sein")
