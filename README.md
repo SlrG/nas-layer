@@ -161,6 +161,7 @@ fragt Shoko dann nach der Ursache:
 | Ursache | Was geschieht |
 |---|---|
 | genau diese Datei ist schon in der Sammlung | Frage: löschen oder behalten |
+| dasselbe, aber Shoko löscht Duplikate selbst (`AutomaticallyDeleteDuplicatesOnImport`) | die Sicherung wird entfernt, Frage nur bei übrigen Dateien |
 | eine andere Fassung der Folge ist schon da und Shoko übernimmt die neue nicht | Frage nach `warn_hours` (2) |
 | Folge ist verschwunden, es gibt nur noch die Sicherung | Frage nach `warn_hours`, `keep` behält die Sicherung |
 | Shoko kann die Folge nicht zuordnen oder nicht verschieben | Meldung nach `warn_hours`, kein Angebot zum Löschen |

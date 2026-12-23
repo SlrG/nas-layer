@@ -31,6 +31,14 @@ func neuerShoko(t *testing.T) *falscherShoko {
 			io.WriteString(w, a)
 			return
 		}
+		if strings.HasSuffix(r.URL.Path, "/Hash/ED2K") && r.Header.Get("apikey") == "schluessel" {
+			if a := s.kennt[r.URL.RawQuery]; a != "" {
+				io.WriteString(w, a)
+			} else {
+				w.WriteHeader(404)
+			}
+			return
+		}
 		if strings.HasPrefix(r.URL.Path, "/api/v3/Episode/") {
 			io.WriteString(w, s.kennt[r.URL.Path])
 			return
@@ -343,6 +351,26 @@ func TestImportDuplikate(t *testing.T) {
 	e.ist(si, "Fremd/1.mkv", "alt eins")
 	e.ist(e.nas, "Anime/Alt/1.mkv", "alt eins")
 
+	// Shoko löscht das Duplikat selbst: Die Sicherung ist überflüssig.
+	kennung, _ := ed2k(strings.NewReader("alt eins"))
+	s.kennt["hash="+kennung+"&size=8"] = `{"ID":1,"Size":8,"Locations":[{"ManagedFolderID":8,"RelativePath":"/Alt/1.mkv","IsAccessible":true}]}`
+	e.legt(f, "Selbst/1.mkv", "alt eins")
+	e.legt(f, "Selbst/2.mkv", "alt eins")
+	e.legt(f, "Selbst/1.ass", "ut")
+	e.m.imp.step(spaet)
+	os.Remove(f + "/Selbst/1.mkv")
+	os.Remove(f + "/Selbst/2.mkv")
+	for range 3 {
+		e.m.imp.step(spaet)
+	}
+	fragt("Selbst", "2 Folgen sind schon genau so in der Sammlung", "1.ass")
+	os.Remove(f + "/Selbst/1.ass")
+	for range 2 {
+		e.m.imp.step(spaet)
+	}
+	e.ist(si, "Selbst", "")
+	e.ist(si, "Selbst.json", "")
+
 	// Mit dem Schalter wird nicht gefragt und nichts gelöscht.
 	e.zu()
 	e.fest = true
@@ -356,4 +384,15 @@ func TestImportDuplikate(t *testing.T) {
 	}
 	e.ist(f, "Dup/1.mkv", "alt eins")
 	e.ist(si, "Dup/1.mkv", "alt eins")
+}
+
+func TestED2K(t *testing.T) {
+	for in, want := range map[string]string{
+		"":    "31D6CFE0D16AE931B73C59D7E0C089C0",
+		"abc": "A448017AAF21D8525FC10AE87AA6729D",
+	} {
+		if got, err := ed2k(strings.NewReader(in)); err != nil || got != want {
+			t.Errorf("%q: %s %v", in, got, err)
+		}
+	}
 }

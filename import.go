@@ -58,6 +58,7 @@ type item struct {
 	Size   int64
 	MTime  int64
 	SHA256 string
+	ED2K   string `json:",omitempty"` // daran erkennt Shoko Dateien, nur bei Bedarf berechnet
 	Dest   string
 }
 
@@ -893,7 +894,7 @@ func (i *Import) discard(b *batch, items []item) error {
 		}
 		i.forget(b)
 	}
-	log.Printf("Import %q vollständig, Sicherung entfernt", b.Name)
+	log.Print(strings.TrimSpace(fmt.Sprintf("Import %q vollständig, Sicherung entfernt. %s", b.Name, strings.Join(b.why, " "))))
 	return nil
 }
 

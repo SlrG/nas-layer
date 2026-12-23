@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -11,6 +12,8 @@ import (
 	"net/url"
 	"strings"
 	"time"
+
+	"golang.org/x/crypto/md4"
 )
 
 // Warum liegt eine Folge nicht in der Sammlung? Shoko importiert zum Beispiel
@@ -73,6 +76,8 @@ type shokoFile struct {
 	}
 }
 
+var errNotKnown = errors.New("Shoko kennt das nicht")
+
 func (i *Import) askShoko(p string, out any) error {
 	ctx, cancel := context.WithTimeout(i.m.ctx, 20*time.Second)
 	defer cancel()
@@ -86,6 +91,9 @@ func (i *Import) askShoko(p string, out any) error {
 		return err
 	}
 	defer res.Body.Close()
+	if res.StatusCode == 404 {
+		return errNotKnown
+	}
 	if res.StatusCode != 200 {
 		return errors.New(res.Status)
 	}
@@ -125,12 +133,80 @@ func (i *Import) onWay(size int64) bool {
 	return found
 }
 
+// known: Liegt genau der Inhalt der gesicherten Datei schon in der Sammlung?
+func (i *Import) known(b *batch, x *item) (bool, error) {
+	if x.ED2K == "" {
+		f, err := i.backup.Open(b.Name + "/" + x.Path)
+		if errors.Is(err, fs.ErrNotExist) {
+			return false, nil
+		} else if err != nil {
+			return false, err
+		}
+		x.ED2K, err = ed2k(f)
+		f.Close()
+		if err != nil {
+			return false, err
+		}
+		i.mu.Lock()
+		for _, y := range b.Items { // x ist eine Kopie
+			if y.Path == x.Path {
+				y.ED2K = x.ED2K
+			}
+		}
+		err = i.store(b)
+		i.mu.Unlock()
+		if err != nil {
+			return false, err
+		}
+	}
+	var h shokoFile
+	err := i.askShoko(fmt.Sprintf("/api/v3/File/Hash/ED2K?hash=%s&size=%d", x.ED2K, x.Size), &h)
+	if errors.Is(err, errNotKnown) {
+		return false, nil
+	} else if err != nil {
+		return false, err
+	}
+	for _, l := range h.Locations {
+		if h.Size == x.Size && l.ManagedFolderID != i.c.ShokoFolder && l.IsAccessible && i.shown(l.RelativePath, x.Size) {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+// ed2k: MD4 über die MD4-Summen aller Teile zu 9500 KiB.
+func ed2k(r io.Reader) (string, error) {
+	var all []byte
+	for n := 0; ; n++ {
+		h := md4.New()
+		k, err := io.CopyN(h, r, 9500<<10)
+		if err != nil && err != io.EOF {
+			return "", err
+		}
+		if k > 0 || n == 0 {
+			all = h.Sum(all)
+		}
+		if err == io.EOF {
+			break
+		}
+	}
+	if len(all) > md4.Size {
+		h := md4.New()
+		h.Write(all)
+		all = h.Sum(nil)
+	}
+	return strings.ToUpper(hex.EncodeToString(all)), nil
+}
+
 // diagnose ermittelt, warum x nicht in der Sammlung angekommen ist.
 func (i *Import) diagnose(b *batch, x *item) (cause, error) {
 	src := b.source(x)
 	if _, err := i.from.Lstat(src); errors.Is(err, fs.ErrNotExist) {
 		if i.onWay(x.Size) {
 			return causeNone, nil
+		}
+		if same, err := i.known(b, x); err != nil || same {
+			return causeSame, err // Shoko löscht Duplikate auf Wunsch selbst
 		}
 		return causeGone, nil
 	} else if err != nil {
@@ -194,7 +270,10 @@ func (i *Import) missing(b *batch, items []item, now time.Time) (why []string, a
 				continue
 			}
 		}
-		c, _ := i.diagnose(b, x) // ein Fehler von Shoko heißt nur: Ursache unklar
+		c, err := i.diagnose(b, x)
+		if err != nil && c != causeStuck {
+			c = causeUnread // Shoko antwortet nicht: Ursache unklar
+		}
 		if c == causeNone {
 			open = true
 			continue
