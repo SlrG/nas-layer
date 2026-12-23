@@ -1,7 +1,7 @@
 package main
 
 import (
-	"crypto/sha256"
+	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -103,9 +103,12 @@ type Entry struct {
 	LastUse int64
 }
 
-func newID(fi FileInfo) string {
-	h := sha256.Sum256(fmt.Appendf(nil, "%s\x00%d\x00%d", fi.Path, fi.Size, fi.MTime))
-	return hex.EncodeToString(h[:16])
+// newID ist zufällig: Nach einem Umbenennen kann unter dem alten Namen eine
+// gleiche Datei entstehen, beide dürfen sich keine Cache-Datei teilen.
+func newID() string {
+	b := make([]byte, 16)
+	rand.Read(b) // liefert laut Dokumentation nie einen Fehler
+	return hex.EncodeToString(b)
 }
 
 type file struct {
@@ -126,7 +129,7 @@ type file struct {
 }
 
 func newFile(fi FileInfo) *file {
-	return &file{e: Entry{FileInfo: fi, ID: newID(fi), Have: make([]byte, (blocks(fi.Size)+7)/8)},
+	return &file{e: Entry{FileInfo: fi, ID: newID(), Have: make([]byte, (blocks(fi.Size)+7)/8)},
 		inflight: map[int64]chan struct{}{}}
 }
 

@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -67,6 +68,13 @@ type Neu struct {
 	mu      sync.Mutex      // hält Umbenennen, Öffnen und Abschließen auseinander
 	begun   map[string]bool // auf dem NAS angefangen: Name und Inhalt stehen fest
 	writers map[uint64]int  // Inode -> zum Schreiben offen
+
+	paths sync.Map // Inode -> *atomic.Pointer[string], für die Knoten beider Laufwerke
+}
+
+func (u *Neu) pathOf(ino uint64) *atomic.Pointer[string] {
+	p, _ := u.paths.LoadOrStore(ino, &atomic.Pointer[string]{})
+	return p.(*atomic.Pointer[string])
 }
 
 var errBusy = errors.New("wird noch geschrieben")
@@ -247,6 +255,9 @@ func (u *Neu) mine(p string) error {
 }
 
 func (u *Neu) rmdir(p string) error {
+	if e, ok := u.m.look(p); ok && e.ino == 0 && e.Dir {
+		return u.m.ren.rmdir(p)
+	}
 	u.mu.Lock()
 	defer u.mu.Unlock()
 	if err := u.mine(p); err != nil {
@@ -260,6 +271,9 @@ func (u *Neu) rmdir(p string) error {
 
 // rename ersetzt nie etwas Vorhandenes.
 func (u *Neu) rename(from, to string) error {
+	if e, ok := u.m.look(from); ok && e.ino == 0 {
+		return u.m.ren.rename(from, to)
+	}
 	u.mu.Lock()
 	defer u.mu.Unlock()
 	if err := u.mine(from); err != nil {
@@ -432,6 +446,13 @@ func (m *Manager) adopt(x *file) error {
 	}
 	m.files, m.dirs, m.infos = files, dirs, infos
 	m.mu.Unlock()
+	return m.saveIndex()
+}
+
+func (m *Manager) saveIndex() error {
+	m.mu.RLock()
+	files, infos := m.files, m.infos // werden nie verändert, nur ausgetauscht
+	m.mu.RUnlock()
 	idx := make([]FileInfo, 0, len(files)+len(infos))
 	for _, fi := range infos {
 		idx = append(idx, fi)

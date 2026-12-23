@@ -206,6 +206,9 @@ func (a *Ausgang) move(ctx context.Context, p string) error {
 		return errors.New("keine normale Datei")
 	}
 	if a.neu != nil {
+		if a.neu.m.ren.blocks(p) {
+			return errBusy // die alte Datei dieses Namens zieht erst um
+		}
 		if a.neu.m.imp != nil {
 			if err := a.neu.m.imp.allow(p, f, before.Size()); err != nil {
 				return err
@@ -381,6 +384,12 @@ func (m *Manager) outboxLoop(as []*Ausgang, every time.Duration) {
 	defer t.Stop()
 	for {
 		for _, a := range as {
+			if a.neu != nil && m.ren.due(time.Now()) && m.pw.Begin(m.ctx, false) == nil {
+				if err := m.ren.run(m.ctx, a.b); err != nil && m.ctx.Err() == nil {
+					log.Printf("Umbenennen unterbrochen, später weiter: %v", err)
+				}
+				m.pw.End(nil)
+			}
 			ready, err := a.scan(time.Now())
 			if err != nil {
 				log.Printf("Ausgang: %v", err)

@@ -732,6 +732,22 @@ func (i *Import) Decide(name, do string, rests []string) error {
 	return fmt.Errorf("für %q ist nichts zu entscheiden", name)
 }
 
+// renamed: Shoko hat eine schon übertragene Datei noch einmal umbenannt.
+func (i *Import) renamed(from, to string) {
+	i.mu.Lock()
+	defer i.mu.Unlock()
+	for _, b := range i.batches {
+		for _, x := range b.Items {
+			if x.Dest == from {
+				x.Dest = to
+				if err := i.store(b); err != nil {
+					log.Printf("Import %q: %v", b.Name, err)
+				}
+			}
+		}
+	}
+}
+
 func (i *Import) forget(b *batch) {
 	i.mu.Lock()
 	i.batches = slices.DeleteFunc(i.batches, func(x *batch) bool { return x == b })

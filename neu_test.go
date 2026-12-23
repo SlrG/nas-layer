@@ -122,7 +122,13 @@ func TestNeuSchreiben(t *testing.T) {
 	e.legt(e.rw, "Anime/Neu 😀/roh.mkv", gross)
 	mt := time.Unix(1600000000, 0)
 	e.will("Zeit", os.Chtimes(e.rw+"/Anime/Neu 😀/roh.mkv", mt, mt), nil)
+	sieht, err := os.Open(e.ro + "/Anime/Neu 😀/roh.mkv") // ein Player hat sie schon offen
+	if err != nil {
+		t.Fatal(err)
+	}
 	e.will("umbenennen", os.Rename(e.rw+"/Anime/Neu 😀/roh.mkv", e.rw+"/Anime/Neu 😀/01.mkv"), nil)
+	e.ist(e.ro, "Anime/Neu 😀/01.mkv", gross)
+	sieht.Close()
 	e.will("Ordner umbenennen", os.Rename(e.rw+"/Anime/Neu 😀", e.rw+"/Anime/Serie"), nil)
 	e.ist(e.rw, "Anime/Serie/01.mkv", gross)
 	e.legt(e.rw, "Anime/Neu 😀/roh.mkv", "ganz andere") // alter Name, neue Datei
@@ -139,7 +145,9 @@ func TestNeuSchreiben(t *testing.T) {
 	e.will("kürzen", os.Truncate(w+"Anime/Alt/1.mkv", 0), syscall.EROFS)
 	e.will("löschen", os.Remove(w+"Anime/Alt/1.mkv"), syscall.EPERM)
 	e.will("Neues löschen", os.Remove(w+"Anime/Alt/2.mkv"), syscall.EPERM)
-	e.will("Altes umbenennen", os.Rename(w+"Anime/Alt/1.mkv", w+"Anime/Alt/9.mkv"), syscall.EROFS)
+	e.will("Filme umbenennen", os.Rename(w+"Filme/F/f.mkv", w+"Filme/F/g.mkv"), syscall.EROFS)
+	e.will("Altes hinausschieben", os.Rename(w+"Anime/Alt/1.mkv", w+"Filme/F/1.mkv"), syscall.EROFS)
+	e.will("Altes auf Neues", os.Rename(w+"Anime/Alt/1.mkv", w+"Anime/Alt/2.mkv"), syscall.EEXIST)
 	e.will("alten Ordner umbenennen", os.Rename(w+"Anime/Alt", w+"Anime/Alt2"), syscall.EROFS)
 	e.will("Wurzel umbenennen", os.Rename(w+"Anime", w+"Anime2"), syscall.EROFS)
 	e.will("ersetzen", os.Rename(w+"Anime/Alt/2.mkv", w+"Anime/Alt/1.mkv"), syscall.EEXIST)
@@ -185,7 +193,6 @@ func TestNeuSchreiben(t *testing.T) {
 	e.ist(e.nas, "Anime/Alt/2.mkv", "neu in alter Serie!")
 	e.liste(e.neu, "")
 	e.liste(e.rw, "Anime/Alt", "1.mkv", "2.mkv")
-	e.will("Übertragenes umbenennen", os.Rename(w+"Anime/Serie/01.mkv", w+"Anime/Serie/02.mkv"), syscall.EROFS)
 
 	// Danach normale Dateien im Cache, auch nach Abgleich, Ausfall und Neustart.
 	check := func(was string) {

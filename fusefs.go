@@ -16,21 +16,34 @@ import (
 
 // node ist ein Ordner oder eine Datei im Mount. Das normale Laufwerk wird mit
 // "ro" eingebunden. Schreiben geht nur mit rw und nur über Neu: Was auf dem NAS
-// liegt, lässt sich auch dort weder ändern noch löschen noch umbenennen.
+// liegt, lässt sich auch dort weder ändern noch löschen, nur umbenennen (Renamer).
 type node struct {
 	fs.Inode
 	m  *Manager
 	rw bool
-	at atomic.Pointer[string] // ändert sich beim Umbenennen
+	f  *file // liegt auf dem NAS: kennt seinen Namen selbst
+	at *atomic.Pointer[string]
 }
 
-func newNode(m *Manager, p string, rw bool) *node {
-	n := &node{m: m, rw: rw}
-	n.at.Store(&p)
+// newNode: Der FUSE-Teil behält für eine Datei oft den ersten Knoten. Deshalb
+// teilen sich alle Knoten einer Datei den Pfad, der sich beim Umbenennen ändert.
+func newNode(m *Manager, e entry, rw bool) *node {
+	n := &node{m: m, rw: rw, f: e.f}
+	if e.ino != 0 {
+		n.at = m.neu.pathOf(e.ino)
+	} else {
+		n.at = &atomic.Pointer[string]{}
+	}
+	n.at.Store(&e.Path)
 	return n
 }
 
-func (n *node) path() string { return *n.at.Load() }
+func (n *node) path() string {
+	if n.f != nil {
+		return n.f.info().Path
+	}
+	return *n.at.Load()
+}
 
 var (
 	_ fs.NodeLookuper  = (*node)(nil)
@@ -92,6 +105,9 @@ func join(d, n string) string {
 
 func (e *entry) stable() fs.StableAttr {
 	a := stable(e.Path, e.Dir)
+	if e.f != nil { // gehört zur Datei, nicht zum Namen: Der kann an eine andere gehen
+		a = stable(e.f.e.ID, false)
+	}
 	if e.ino != 0 { // Neues behält seine Nummer beim Umbenennen
 		a.Ino, a.Gen = e.ino, 1
 	}
@@ -107,11 +123,7 @@ func (n *node) attr(e entry, a *fuse.Attr) {
 
 func (n *node) child(ctx context.Context, e entry, out *fuse.EntryOut) *fs.Inode {
 	n.attr(e, &out.Attr)
-	c := n.NewInode(ctx, newNode(n.m, e.Path, n.rw), e.stable())
-	if x, ok := c.Operations().(*node); ok {
-		x.at.Store(&e.Path)
-	}
-	return c
+	return n.NewInode(ctx, newNode(n.m, e, n.rw), e.stable())
 }
 
 func (n *node) Lookup(ctx context.Context, name string, out *fuse.EntryOut) (*fs.Inode, syscall.Errno) {
@@ -404,7 +416,7 @@ func mount(m *Manager, dir string, rw bool) (*fuse.Server, error) {
 	} else {
 		o.Options = []string{"ro"}
 	}
-	return fs.Mount(dir, newNode(m, "", rw), &fs.Options{
+	return fs.Mount(dir, newNode(m, entry{FileInfo: FileInfo{Dir: true}}, rw), &fs.Options{
 		AttrTimeout: &sec, EntryTimeout: &sec,
 		UID: uint32(syscall.Getuid()), GID: uint32(syscall.Getgid()),
 		MountOptions: o,

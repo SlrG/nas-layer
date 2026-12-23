@@ -120,8 +120,13 @@ schreibgeschützt.
   beim Ausgang per SHA-256, erst danach verschwindet die Fassung in `new`.
 - Bis dahin lassen sie sich umbenennen und verschieben. Sobald die Übertragung begonnen hat,
   steht der Name fest.
-- Was auf dem großen NAS liegt, lässt sich nicht ändern, umbenennen oder löschen. Auch neue
-  Dateien lassen sich über das Laufwerk nicht löschen.
+- Auch Dateien, die schon auf dem großen NAS liegen, lassen sich innerhalb von `dirs` umbenennen
+  und verschieben. Der neue Name gilt im Laufwerk sofort, auf dem großen NAS wird er nachgeholt,
+  sobald es an ist. Ein vorhandener Name wird nie ersetzt: Ist er dort inzwischen vergeben, gilt
+  wieder der alte. `/status` nennt den Grund unter `rename_problems`.
+- Leere Ordner lassen sich entfernen. Ganze Ordner auf dem großen NAS lassen sich nicht
+  umbenennen, nur die Dateien darin.
+- Dateien lassen sich über das Laufwerk nicht löschen, vorhandene auch nicht ändern.
 - Übertragen wird erst, wenn eine Datei zehn Minuten unverändert ist (`settle_seconds`).
 - Ohne `import` (siehe unten) erkennt nas-layer nicht, ob ein Programm mitten im Kopieren
   abgebrochen hat, und überträgt dann auch eine halbe Datei.

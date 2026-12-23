@@ -365,6 +365,22 @@ func (b *SMBBackend) handle(sh *smb2.Share, p string) (*smbFile, error) {
 	return h, nil
 }
 
+// letGo schließt p, wenn es nur noch auf Vorrat offen ist. Sonst ließe es sich
+// auf dem NAS nicht umbenennen.
+func (b *SMBBackend) letGo(p string) {
+	b.mu.Lock()
+	h := b.open[p]
+	if h != nil && h.refs == 0 {
+		delete(b.open, p)
+	} else {
+		h = nil
+	}
+	b.mu.Unlock()
+	if h != nil {
+		h.f.Close()
+	}
+}
+
 func (b *SMBBackend) release(h *smbFile) {
 	b.mu.Lock()
 	h.refs--

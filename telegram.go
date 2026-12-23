@@ -209,6 +209,13 @@ func (g *Telegram) notes() map[string]*sentNote {
 			add(&sentNote{Text: t, Name: i.Name, Rests: i.Rests}, append([]string{"rests", i.Name}, i.Rests...)...)
 		}
 	}
+	for p, e := range s.RenameProblems {
+		t := "Eine Datei lässt sich auf dem NAS nicht umbenennen."
+		if !g.c.HideNames {
+			t = "„" + short(p, 300) + "“ lässt sich auf dem NAS nicht umbenennen.\n" + short(e, 600)
+		}
+		add(&sentNote{Text: t}, "rename", p, e)
+	}
 	for _, o := range s.Outbox {
 		for p, e := range o.Problems {
 			t := "Eine Datei wartet auf die Übertragung und braucht deine Hilfe."

@@ -21,6 +21,7 @@ type Manager struct {
 	tg     *Telegram  // ebenso
 	imp    *Import    // ebenso
 	neu    *Neu       // ebenso, nil ohne beschreibbares Laufwerk
+	ren    *Renamer   // Umbenennen von Vorhandenem, nur mit neu
 	cfg    Config
 	st     *Store
 	be     Backend
@@ -79,8 +80,18 @@ func NewManager(cfg Config, be Backend) (*Manager, error) {
 	if err != nil {
 		return nil, err
 	}
+	if cfg.Write != nil {
+		if m.ren, err = m.openRenamer(be); err != nil {
+			return nil, err
+		}
+		m.be = m.ren
+		m.ren.restore(entries)
+	}
 	var idx []FileInfo
 	if err := st.readJSON("index.json", &idx); err == nil {
+		if m.ren != nil {
+			idx = m.ren.apply(idx)
+		}
 		m.setIndex(idx, entries)
 	}
 	for p, f := range entries {
@@ -717,6 +728,9 @@ type Status struct {
 	Outbox   []OutboxStatus `json:"outbox,omitempty"`
 	Import   []ImportStatus `json:"import,omitempty"`
 	Telegram string         `json:"telegram,omitempty"` // Störung beim Melden
+
+	Renames        int               `json:"renames,omitempty"` // stehen auf dem NAS noch aus
+	RenameProblems map[string]string `json:"rename_problems,omitempty"`
 }
 
 func (m *Manager) Status() Status {
@@ -726,7 +740,10 @@ func (m *Manager) Status() Status {
 	m.mu.RLock()
 	n := len(m.files)
 	m.mu.RUnlock()
-	s := Status{m.pw.IsOnline(), float64(u) / 1e9, float64(m.limit) / 1e9, n, m.q.size(), []string{}, nil, nil, ""}
+	s := Status{m.pw.IsOnline(), float64(u) / 1e9, float64(m.limit) / 1e9, n, m.q.size(), []string{}, nil, nil, "", 0, nil}
+	if m.ren != nil {
+		s.Renames, s.RenameProblems = m.ren.status()
+	}
 	if m.tg != nil {
 		s.Telegram = m.tg.Problem()
 	}
