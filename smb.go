@@ -6,10 +6,12 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"log"
 	"net"
 	"os"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/cloudsoda/go-smb2"
@@ -25,6 +27,8 @@ type SMBBackend struct {
 	MAC       net.HardwareAddr
 	Broadcast string // z. B. 192.0.2.255:9
 	Include   []string
+
+	lastErr atomic.Value // zuletzt gemeldeter Anmeldefehler
 
 	mu    sync.Mutex
 	sess  *smb2.Session
@@ -180,8 +184,13 @@ func (b *SMBBackend) drop(sh *smb2.Share) {
 func (b *SMBBackend) Online(ctx context.Context) bool {
 	sh, err := b.connect(ctx)
 	if err != nil {
+		// Falsches Passwort oder falsche Freigabe soll nicht wie "aus" aussehen.
+		if msg := err.Error(); !errors.Is(err, ErrOffline) && b.lastErr.Swap(msg) != msg {
+			log.Printf("Anmeldung an %s, Freigabe %q: %v", b.Addr, b.Share, err)
+		}
 		return false
 	}
+	b.lastErr.Store("")
 	c, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 	if _, err := sh.WithContext(c).Stat(""); err != nil {

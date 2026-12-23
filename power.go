@@ -78,6 +78,10 @@ func (p *Power) connect(ch chan struct{}, wake bool) {
 	ctx, cancel := context.WithTimeout(context.Background(), p.timeout)
 	defer cancel()
 	ok := p.b.Online(ctx)
+	if !ok && !wake { // ein einzelner Aussetzer heißt noch nicht "aus"
+		time.Sleep(min(p.poll, 300*time.Millisecond))
+		ok = p.b.Online(ctx)
+	}
 	if !ok && wake {
 		start, last := time.Now(), time.Time{}
 		p.mu.Lock()

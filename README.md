@@ -88,3 +88,7 @@ Hochfahrzeit). Damit lässt sich alles gefahrlos ausprobieren: `nas-layer.exampl
 
 schreibt je Datei Größe, Laufzeit und den dauerhaft nötigen Anteil in eine Tabelle. Dafür
 werden nur kleine Teile der Videos gelesen. Abbrechen ist harmlos, ein neuer Lauf macht weiter.
+
+## Lizenz
+
+GPL-3.0-or-later, siehe [LICENSE](LICENSE).
