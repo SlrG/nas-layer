@@ -145,7 +145,12 @@ Ebenfalls optional und **noch in Erprobung**, braucht `write`.
 5. Ist alles geprüft angekommen, wird die Sicherung der ganzen Serie gelöscht, samt Bildern und
    Textdateien. Fehlt etwas, bleibt sie vollständig liegen, und `/status` nennt den Grund.
 
-In `from` löscht nas-layer nichts. Was Shoko dort liegen lässt, bleibt.
+Lässt Shoko etwas in `from` liegen, entscheidest du. Bis dahin bleibt auch die Sicherung.
+`/status` nennt unter `rests`, worum es geht. `delete` löscht die Reste, `keep` behält sie:
+
+```sh
+curl -H 'Content-Type: application/json' -d '{"name":"Serie","do":"delete"}' http://127.0.0.1:8095/import/decide
+```
 
 ## Autostart auf einem Synology-NAS
 
@@ -159,6 +164,13 @@ der vollständige Pfad zu `start.sh`.
 - Das Skript wartet bis zu 30 Minuten, bis das Volume mit dem Cache da ist. Fehlt es, wird nicht
   gestartet, damit kein leerer Cache am falschen Ort entsteht.
 - Mehrfaches Starten schadet nicht. Was passiert ist, steht in `start.log` und `layer.log`.
+
+## Synology-Paket (Erprobung)
+
+`synology/bauen.sh` baut Pakete für DSM 7 nach `dist/`, für x86_64 und armv8. Einspielen über
+Paketzentrum → Manuelle Installation. Ein Assistent fragt Adresse, Zugang und Cache-Ordner ab.
+Danach dem Systembenutzer `nas-layer` Schreibrechte auf den Cache-Ordner geben, so lange wartet
+das Paket. Einstellungen bleiben bei Aktualisierungen erhalten.
 
 ## Dateinamen
 

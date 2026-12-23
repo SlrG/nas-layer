@@ -1,0 +1,6 @@
+#!/bin/sh
+# Läuft nach Installation und Aktualisierung. Vorhandene Einstellungen bleiben.
+umask 077
+M=$("$SYNOPKG_PKGDEST/bin/nas-layer" -setup -config "$SYNOPKG_PKGVAR/nas-layer.json" 2>&1) && exit 0
+echo "$M" | sed 's/^[0-9/]* [0-9:]* //' > "${SYNOPKG_TEMP_LOGFILE:-/dev/stderr}"
+exit 1

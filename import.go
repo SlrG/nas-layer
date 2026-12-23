@@ -62,13 +62,17 @@ type item struct {
 }
 
 type batch struct {
-	Name    string // Ordner in der Sicherung
-	Top     string // Eintrag in from
-	Created time.Time
-	Scanned time.Time // Shoko erfolgreich angestoßen
-	Items   []*item
+	Name     string // Ordner in der Sicherung
+	Top      string // Eintrag in from
+	Single   bool   // Top ist selbst die Datei, kein Ordner
+	Created  time.Time
+	Scanned  time.Time // Shoko erfolgreich angestoßen
+	Items    []*item
+	Decision string // Antwort des Nutzers zu den Resten: delete oder keep
+	Kept     bool   // Sicherung ist weg, die Reste im Eingang bleiben auf Wunsch
 
 	problem string
+	rests   []string // darüber muss der Nutzer entscheiden
 	tryAt   time.Time
 }
 
@@ -161,6 +165,16 @@ func (i *Import) step(now time.Time) {
 	for _, b := range bs {
 		if i.m.ctx.Err() != nil {
 			return
+		}
+		if b.Kept {
+			if len(i.restsOf(b, b.Items)) == 0 { // inzwischen von Hand aufgeräumt
+				if err := i.backup.Remove(b.Name + ".json"); err != nil {
+					log.Printf("Import %q: %v", b.Name, err)
+				} else {
+					i.forget(b)
+				}
+			}
+			continue
 		}
 		p := i.advance(b, now)
 		i.mu.Lock()
@@ -290,7 +304,7 @@ func (i *Import) save(top string, dir bool, items []*item, now time.Time) (b *ba
 		}
 		for _, p := range made {
 			i.backup.Remove(p)
-			i.prune(path.Dir(p))
+			prune(i.backup, path.Dir(p))
 		}
 		i.backup.Remove(tmp)
 	}()
@@ -311,7 +325,7 @@ func (i *Import) save(top string, dir bool, items []*item, now time.Time) (b *ba
 		return nil, err
 	}
 	made = nil // ab hier nie mehr aufräumen
-	b = &batch{Name: name, Top: top, Created: now, Items: items}
+	b = &batch{Name: name, Top: top, Single: !dir, Created: now, Items: items}
 	return b, i.store(b)
 }
 
@@ -382,8 +396,8 @@ func (i *Import) store(b *batch) error {
 	return i.backup.Rename(tmp, b.Name+".json")
 }
 
-func (i *Import) prune(d string) {
-	for ; d != "." && i.backup.Remove(d) == nil; d = path.Dir(d) { // nur leere Ordner
+func prune(r *os.Root, d string) {
+	for ; d != "." && r.Remove(d) == nil; d = path.Dir(d) { // nur leere Ordner
 	}
 }
 
@@ -524,6 +538,25 @@ func (i *Import) advance(b *batch, now time.Time) string {
 	if waiting > 0 {
 		return ""
 	}
+	rests := i.restsOf(b, b.Items)
+	i.mu.Lock()
+	ask := len(rests) > 0 && b.Decision == ""
+	if ask && b.rests == nil {
+		log.Printf("Import %q vollständig. Übrig im Eingang, bitte entscheiden: %q", b.Name, rests)
+	}
+	if b.rests = nil; ask {
+		b.rests = rests
+	}
+	do := b.Decision
+	i.mu.Unlock()
+	if ask {
+		return ""
+	}
+	if do == "delete" {
+		if err := i.clearRests(b, items); err != nil {
+			return "Eingang nicht aufgeräumt: " + err.Error()
+		}
+	}
 	if err := i.discard(b, items); err != nil {
 		return "Sicherung bleibt liegen: " + err.Error()
 	}
@@ -649,6 +682,77 @@ func (i *Import) hashShown(p string) (string, error) {
 	return hex.EncodeToString(h.Sum(nil)), nil
 }
 
+func (b *batch) source(x *item) string {
+	if b.Single {
+		return b.Top
+	}
+	return b.Top + "/" + x.Path
+}
+
+// restsOf nennt, was von der gesicherten Serie noch unverändert im Eingang liegt.
+func (i *Import) restsOf(b *batch, items []*item) (out []string) {
+	for _, x := range items {
+		st, err := i.from.Lstat(b.source(x))
+		if err == nil && st.Mode().IsRegular() && st.Size() == x.Size && st.ModTime().UnixNano() == x.MTime {
+			out = append(out, x.Path)
+		}
+	}
+	return out
+}
+
+// Decide nimmt die Antwort des Nutzers zu den Resten einer Serie entgegen.
+func (i *Import) Decide(name, do string) error {
+	if do != "delete" && do != "keep" {
+		return errors.New("möglich sind delete und keep")
+	}
+	i.mu.Lock()
+	defer i.mu.Unlock()
+	for _, b := range i.batches {
+		if b.Name == name && len(b.rests) > 0 {
+			old := b.Decision
+			b.Decision = do
+			if err := i.store(b); err != nil {
+				b.Decision = old
+				return err
+			}
+			return nil
+		}
+	}
+	return fmt.Errorf("für %q ist nichts zu entscheiden", name)
+}
+
+func (i *Import) forget(b *batch) {
+	i.mu.Lock()
+	i.batches = slices.DeleteFunc(i.batches, func(x *batch) bool { return x == b })
+	i.mu.Unlock()
+}
+
+// clearRests entfernt auf Wunsch des Nutzers, was Shoko von einer vollständig
+// importierten Serie im Eingang liegen ließ. Nur Dateien, die der Sicherung noch gleichen: Später
+// Dazugelegtes oder Geändertes bleibt.
+func (i *Import) clearRests(b *batch, items []item) error {
+	for k := range items {
+		x := &items[k]
+		p := b.source(x)
+		st, err := i.from.Lstat(p)
+		if err == nil && st.Mode().IsRegular() && st.Size() == x.Size && st.ModTime().UnixNano() == x.MTime {
+			sum, err := hashFile(i.from, p)
+			if err != nil {
+				return err
+			}
+			if sum == x.SHA256 {
+				if err := i.from.Remove(p); err != nil {
+					return err
+				}
+			}
+		} else if err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return err
+		}
+		prune(i.from, path.Dir(p)) // nur leere Ordner
+	}
+	return nil
+}
+
 // discard löscht die Sicherung einer vollständig importierten Serie. Entfernt
 // werden nur die eingetragenen, unveränderten Dateien.
 func (i *Import) discard(b *batch, items []item) error {
@@ -669,27 +773,36 @@ func (i *Import) discard(b *batch, items []item) error {
 		if err := i.backup.Remove(p); err != nil && !errors.Is(err, fs.ErrNotExist) {
 			return err
 		}
-		i.prune(path.Dir(p))
+		prune(i.backup, path.Dir(p))
 	}
 	if _, err := i.backup.Lstat(b.Name); err == nil {
 		return errors.New("darin liegen noch andere Dateien")
 	}
-	if err := i.backup.Remove(b.Name + ".json"); err != nil {
-		return err
+	if b.Decision == "keep" { // Verzeichnis behalten, sonst gälten die Reste als neue Serie
+		i.mu.Lock()
+		defer i.mu.Unlock()
+		b.Kept = true
+		if err := i.store(b); err != nil {
+			b.Kept = false
+			return err
+		}
+	} else {
+		if err := i.backup.Remove(b.Name + ".json"); err != nil {
+			return err
+		}
+		i.forget(b)
 	}
-	i.mu.Lock()
-	i.batches = slices.DeleteFunc(i.batches, func(x *batch) bool { return x == b })
-	i.mu.Unlock()
 	log.Printf("Import %q vollständig, Sicherung entfernt", b.Name)
 	return nil
 }
 
 // ImportStatus für die Statusseite.
 type ImportStatus struct {
-	Name    string `json:"name"`
-	Files   int    `json:"files"`
-	Arrived int    `json:"arrived"`
-	Problem string `json:"problem,omitempty"`
+	Name    string   `json:"name"`
+	Files   int      `json:"files"`
+	Arrived int      `json:"arrived"`
+	Problem string   `json:"problem,omitempty"`
+	Rests   []string `json:"rests,omitempty"` // fertig, wartet auf die Entscheidung des Nutzers
 }
 
 func (i *Import) Status() []ImportStatus {
@@ -697,7 +810,10 @@ func (i *Import) Status() []ImportStatus {
 	defer i.mu.Unlock()
 	out := []ImportStatus{}
 	for _, b := range i.batches {
-		s := ImportStatus{Name: b.Name, Files: len(b.Items), Problem: b.problem}
+		if b.Kept {
+			continue
+		}
+		s := ImportStatus{Name: b.Name, Files: len(b.Items), Problem: b.problem, Rests: b.rests}
 		for _, x := range b.Items {
 			if i.arrived(x) {
 				s.Arrived++

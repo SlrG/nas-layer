@@ -19,7 +19,14 @@ import (
 func main() {
 	cfgPath := flag.String("config", "nas-layer.json", "Konfigurationsdatei")
 	measure := flag.String("messen", "", "nur messen: Cache-Bedarf aller Videos in diese Datei schreiben")
+	setup := flag.Bool("setup", false, "nur einrichten: Konfiguration aus wizard_* schreiben, falls keine da ist")
 	flag.Parse()
+	if *setup {
+		if err := Setup(*cfgPath, os.Getenv); err != nil {
+			log.Fatal(err)
+		}
+		return
+	}
 	cfg, err := LoadConfig(*cfgPath)
 	if err != nil {
 		log.Fatal(err)
@@ -76,6 +83,18 @@ func main() {
 				return
 			}
 			go m.fillBase()
+		})
+		http.HandleFunc("POST /import/decide", func(w http.ResponseWriter, r *http.Request) {
+			var q struct{ Name, Do string }
+			if r.Header.Get("Content-Type") != "application/json" { // so kann keine fremde Webseite antworten
+				http.Error(w, "application/json erwartet", http.StatusUnsupportedMediaType)
+			} else if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<16)).Decode(&q); err != nil {
+				http.Error(w, err.Error(), http.StatusBadRequest)
+			} else if m.imp == nil {
+				http.Error(w, "import ist nicht eingerichtet", http.StatusNotFound)
+			} else if err := m.imp.Decide(q.Name, q.Do); err != nil {
+				http.Error(w, err.Error(), http.StatusConflict)
+			}
 		})
 		if sim != nil { // NAS_MOff_Store an- und ausschalten
 			http.HandleFunc("POST /sim/on", func(http.ResponseWriter, *http.Request) { sim.SetOnline(true); go m.onOnline() })

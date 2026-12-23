@@ -5,6 +5,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -131,6 +132,23 @@ func TestImport(t *testing.T) {
 	e.m.imp.step(now.Add(4 * time.Hour)) // zieht die Beigaben nach
 	e.ist(si, "Serie 😀/Folge 1.ger.ass", "ut 1")
 	e.umzug(0)
+	e.ist(f, "Serie 😀/cover.jpg", "bild") // bis zuletzt
+	e.legt(f, "Serie 😀/spaeter.txt", "dazugelegt")
+	e.legt(f, "Serie 😀/fonts/Comic.ttf", "Schrift") // gleich lang, anderer Inhalt
+	if err := e.m.imp.Decide("Serie 😀", "delete"); err == nil {
+		t.Error("Entscheidung vor der Frage angenommen")
+	}
+	e.m.imp.step(now.Add(4 * time.Hour)) // fragt nur
+	e.ist(f, "Serie 😀/cover.jpg", "bild")
+	e.ist(si, "Serie 😀/Folge 1.mkv", film+"1")
+	for _, s := range e.m.Status().Import {
+		if s.Name == "Serie 😀" && !slices.Equal(s.Rests, []string{"Folge 1.ger.ass", "Subs/Folge 10.ass", "cover.jpg"}) {
+			t.Errorf("Reste: %q", s.Rests)
+		}
+	}
+	if err := e.m.imp.Decide("Serie 😀", "delete"); err != nil {
+		t.Fatal(err)
+	}
 	e.m.imp.step(now.Add(4 * time.Hour))
 	e.ist(e.nas, "Anime/Titel/Titel - 01.ger.ass", "ut 1")
 	e.ist(e.nas, "Anime/Titel/Titel - 10.ass", "ut 10")
@@ -138,7 +156,11 @@ func TestImport(t *testing.T) {
 	e.ist(si, "Serie 😀", "")
 	e.ist(si, "Serie 😀.json", "")
 	e.ist(si, "Andere/a.mkv", "andere serie")
-	e.ist(f, "Serie 😀/cover.jpg", "bild") // im Eingang löscht nas-layer nichts
+	for _, p := range []string{"cover.jpg", "Folge 1.ger.ass", "Subs"} {
+		e.ist(f, "Serie 😀/"+p, "")
+	}
+	e.ist(f, "Serie 😀/spaeter.txt", "dazugelegt")
+	e.ist(f, "Serie 😀/fonts/Comic.ttf", "Schrift")
 	e.ist(f, "Andere/a.mkv", "andere serie")
 	n := len(e.m.imp.batches)
 	e.m.imp.step(now.Add(5 * time.Hour))
@@ -196,4 +218,41 @@ func TestImportUnklar(t *testing.T) {
 	e.start()
 	e.problem("Halb.tmp", "unvollständige Sicherung")
 	e.ist(si, "Halb.tmp/x.mkv", "halb")
+}
+
+func TestImportBehalten(t *testing.T) {
+	e, s := importEnv(t)
+	f, si := e.imp.From, e.imp.Backup
+	e.legt(f, "S/1.mkv", "eins")
+	e.legt(f, "S/2.mkv", "zwei")
+	now := time.Now()
+	e.m.imp.step(now)
+	s.plan = map[string]string{"S/1.mkv": "Anime/T/1.mkv", "S/2.mkv": "Anime/T/2.mkv"}
+	s.sortiert()
+	e.legt(f, "S/2.mkv", "zwei") // Shoko hat die Folge kopiert, aber liegen lassen
+	var mt time.Time
+	for _, x := range e.m.imp.batches[0].Items {
+		mt = time.Unix(0, x.MTime)
+		os.Chtimes(filepath.Join(f, "S", x.Path), mt, mt)
+	}
+	e.umzug(0)
+	e.m.imp.step(now)
+	e.ist(si, "S/2.mkv", "zwei")
+	if err := e.m.imp.Decide("S", "keep"); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 { // auch nach einem Neustart keine neue Serie daraus machen
+		e.m.imp.step(now)
+		e.m.imp.step(now)
+		e.ist(f, "S/2.mkv", "zwei")
+		e.ist(si, "S", "")
+		if n := len(e.m.Status().Import); n != 0 || s.scans != 1 {
+			t.Errorf("%d Einträge, %d Anstöße", n, s.scans)
+		}
+		e.zu()
+		e.start()
+	}
+	os.Remove(f + "/S/2.mkv")
+	e.m.imp.step(now)
+	e.ist(si, "S.json", "")
 }

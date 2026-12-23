@@ -1,0 +1,123 @@
+[
+ {
+  "step_title": "Storage NAS",
+  "items": [
+   {
+    "type": "textfield",
+    "desc": "Access to the NAS that is usually switched off. Preferably a user with read-only permission.",
+    "subitems": [
+     {
+      "key": "wizard_host",
+      "desc": "Address",
+      "validator": {
+       "allowBlank": false
+      }
+     },
+     {
+      "key": "wizard_share",
+      "desc": "Shared folder",
+      "defaultValue": "video",
+      "validator": {
+       "allowBlank": false
+      }
+     },
+     {
+      "key": "wizard_mac",
+      "desc": "MAC address (to wake it)",
+      "validator": {
+       "allowBlank": false,
+       "regex": {
+        "expr": "/^([0-9A-Fa-f]{2}[:-]){5}[0-9A-Fa-f]{2}$/",
+        "errorText": "Please enter as 00:11:22:33:44:55"
+       }
+      }
+     },
+     {
+      "key": "wizard_name",
+      "desc": "Display name",
+      "defaultValue": "NAS"
+     },
+     {
+      "key": "wizard_user",
+      "desc": "User",
+      "validator": {
+       "allowBlank": false
+      }
+     }
+    ]
+   },
+   {
+    "type": "password",
+    "subitems": [
+     {
+      "key": "wizard_password",
+      "desc": "Password",
+      "validator": {
+       "allowBlank": false
+      }
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "step_title": "Cache",
+  "items": [
+   {
+    "type": "textfield",
+    "desc": "The folder must exist, preferably on an SSD. After installation, give the system user nas-layer read/write permission on that shared folder. The package waits until then.",
+    "subitems": [
+     {
+      "key": "wizard_cache_dir",
+      "desc": "Folder",
+      "defaultValue": "/volume1/nas-cache",
+      "validator": {
+       "allowBlank": false,
+       "regex": {
+        "expr": "/^\\/volume/",
+        "errorText": "Please enter a full path, e.g. /volume1/nas-cache"
+       }
+      }
+     },
+     {
+      "key": "wizard_limit_gb",
+      "desc": "Limit in GB",
+      "defaultValue": "500",
+      "validator": {
+       "allowBlank": false,
+       "regex": {
+        "expr": "/^[0-9]+$/",
+        "errorText": "Please enter a whole number"
+       }
+      }
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "step_title": "WebDAV",
+  "items": [
+   {
+    "type": "textfield",
+    "desc": "Access for Kodi and other players, port 8098, read-only. Without a password it stays disabled.",
+    "subitems": [
+     {
+      "key": "wizard_dav_user",
+      "desc": "User",
+      "defaultValue": "kodi"
+     }
+    ]
+   },
+   {
+    "type": "password",
+    "subitems": [
+     {
+      "key": "wizard_dav_password",
+      "desc": "Password"
+     }
+    ]
+   }
+  ]
+ }
+]

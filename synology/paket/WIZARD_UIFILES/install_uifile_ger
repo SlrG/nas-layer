@@ -1,0 +1,123 @@
+[
+ {
+  "step_title": "Großes NAS",
+  "items": [
+   {
+    "type": "textfield",
+    "desc": "Zugang zu dem NAS, das meist ausgeschaltet ist. Am besten ein Benutzer, der dort nur lesen darf.",
+    "subitems": [
+     {
+      "key": "wizard_host",
+      "desc": "Adresse",
+      "validator": {
+       "allowBlank": false
+      }
+     },
+     {
+      "key": "wizard_share",
+      "desc": "Freigabe",
+      "defaultValue": "video",
+      "validator": {
+       "allowBlank": false
+      }
+     },
+     {
+      "key": "wizard_mac",
+      "desc": "MAC-Adresse (zum Wecken)",
+      "validator": {
+       "allowBlank": false,
+       "regex": {
+        "expr": "/^([0-9A-Fa-f]{2}[:-]){5}[0-9A-Fa-f]{2}$/",
+        "errorText": "Bitte als 00:11:22:33:44:55 eingeben"
+       }
+      }
+     },
+     {
+      "key": "wizard_name",
+      "desc": "Anzeigename",
+      "defaultValue": "NAS"
+     },
+     {
+      "key": "wizard_user",
+      "desc": "Benutzer",
+      "validator": {
+       "allowBlank": false
+      }
+     }
+    ]
+   },
+   {
+    "type": "password",
+    "subitems": [
+     {
+      "key": "wizard_password",
+      "desc": "Passwort",
+      "validator": {
+       "allowBlank": false
+      }
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "step_title": "Cache",
+  "items": [
+   {
+    "type": "textfield",
+    "desc": "Der Ordner muss vorhanden sein, am besten auf einer SSD. Nach der Installation in den Berechtigungen des freigegebenen Ordners dem Systembenutzer nas-layer Lesen/Schreiben geben. Bis dahin wartet das Paket.",
+    "subitems": [
+     {
+      "key": "wizard_cache_dir",
+      "desc": "Ordner",
+      "defaultValue": "/volume1/nas-cache",
+      "validator": {
+       "allowBlank": false,
+       "regex": {
+        "expr": "/^\\/volume/",
+        "errorText": "Bitte einen vollständigen Pfad angeben, z. B. /volume1/nas-cache"
+       }
+      }
+     },
+     {
+      "key": "wizard_limit_gb",
+      "desc": "Obergrenze in GB",
+      "defaultValue": "500",
+      "validator": {
+       "allowBlank": false,
+       "regex": {
+        "expr": "/^[0-9]+$/",
+        "errorText": "Bitte eine ganze Zahl eingeben"
+       }
+      }
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "step_title": "WebDAV",
+  "items": [
+   {
+    "type": "textfield",
+    "desc": "Zugang für Kodi und andere Abspielgeräte, Port 8098, nur lesend. Ohne Passwort bleibt er ausgeschaltet.",
+    "subitems": [
+     {
+      "key": "wizard_dav_user",
+      "desc": "Benutzer",
+      "defaultValue": "kodi"
+     }
+    ]
+   },
+   {
+    "type": "password",
+    "subitems": [
+     {
+      "key": "wizard_dav_password",
+      "desc": "Passwort"
+     }
+    ]
+   }
+  ]
+ }
+]

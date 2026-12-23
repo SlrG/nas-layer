@@ -1,0 +1,30 @@
+#!/bin/sh
+# Einstellungen, Zugangsdaten und Protokoll liegen in $VAR und überleben Aktualisierungen.
+VAR=${SYNOPKG_PKGVAR:-/var/packages/nas-layer/var}
+DEST=${SYNOPKG_PKGDEST:-/var/packages/nas-layer/target}
+PID=$VAR/nas-layer.pid
+alive() { # der Prozess gehört wirklich uns
+  P=$(cat "$PID" 2>/dev/null) && [ -n "$P" ] && [ "$(readlink "/proc/$P/cwd")" = "$(readlink -f "$VAR")" ]
+}
+case $1 in
+start)
+  alive && exit 0
+  setsid "$DEST/bin/run.sh" "$VAR" "$DEST" >> "$VAR/layer.log" 2>&1 < /dev/null &
+  i=0; while [ $i -lt 10 ]; do alive && exit 0; sleep 1; i=$((i+1)); done
+  echo "nas-layer startet nicht, siehe Protokoll" > "${SYNOPKG_TEMP_LOGFILE:-/dev/stderr}"; exit 1 ;;
+stop)
+  if alive; then
+    kill "$P"; i=0
+    while alive && [ $i -lt 30 ]; do
+      [ $i -eq 10 ] && grep -q " $VAR/mnt fuse" /proc/mounts && fusermount -uz "$VAR/mnt" # noch benutzt
+      sleep 1; i=$((i+1))
+    done
+    alive && exit 1
+  fi
+  rm -f "$PID"; exit 0 ;;
+status)
+  alive && exit 0
+  [ -f "$PID" ] && exit 1
+  exit 3 ;;
+log) echo "$VAR/layer.log" ;;
+esac
