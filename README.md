@@ -126,6 +126,19 @@ schreibgeschützt.
 - nas-layer erkennt nicht, ob ein Programm mitten im Kopieren abgebrochen hat. Eine halbe Datei
   würde also übertragen. Das Original deshalb behalten, bis alles geprüft ist.
 
+## Autostart auf einem Synology-NAS
+
+`synology/start.sh` neben das Programm und `nas-layer.json` legen. Dann in DSM:
+Systemsteuerung → Aufgabenplaner → Erstellen → Ausgelöste Aufgabe → Benutzerdefiniertes
+Skript, Ereignis „Hochfahren“, Benutzer: der Besitzer des Ordners (nicht root), Befehl:
+der vollständige Pfad zu `start.sh`.
+
+- Programm und Cache liegen am besten getrennt: Programm auf dem Festplatten-Volume, Cache auf
+  der SSD. Die Ordner für Cache (der darüber) und Laufwerk müssen vorhanden sein.
+- Das Skript wartet bis zu 30 Minuten, bis das Volume mit dem Cache da ist. Fehlt es, wird nicht
+  gestartet, damit kein leerer Cache am falschen Ort entsteht.
+- Mehrfaches Starten schadet nicht. Was passiert ist, steht in `start.log` und `layer.log`.
+
 ## Dateinamen
 
 Alle Unicode-Zeichen, Emoji und sehr lange Namen werden unverändert durchgereicht, das prüft
