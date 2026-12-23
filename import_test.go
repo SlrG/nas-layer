@@ -118,7 +118,7 @@ func TestImport(t *testing.T) {
 	e.m.imp.step(now.Add(10 * time.Minute))
 	e.problem("Serie 😀", "")
 	e.m.imp.step(now.Add(3 * time.Hour))
-	e.problem("Serie 😀", "1 Folgen hat Shoko noch nicht einsortiert")
+	e.problem("Serie 😀", "Eine Folge hat Shoko noch nicht einsortiert")
 	e.ist(si, "Serie 😀/Folge 1.mkv", film+"1") // alles bleibt, auch das Übertragene
 
 	// Neustart dazwischen, dann die zweite Folge.
@@ -135,7 +135,7 @@ func TestImport(t *testing.T) {
 	e.ist(f, "Serie 😀/cover.jpg", "bild") // bis zuletzt
 	e.legt(f, "Serie 😀/spaeter.txt", "dazugelegt")
 	e.legt(f, "Serie 😀/fonts/Comic.ttf", "Schrift") // gleich lang, anderer Inhalt
-	if err := e.m.imp.Decide("Serie 😀", "delete"); err == nil {
+	if err := e.m.imp.Decide("Serie 😀", "delete", nil); err == nil {
 		t.Error("Entscheidung vor der Frage angenommen")
 	}
 	e.m.imp.step(now.Add(4 * time.Hour)) // fragt nur
@@ -146,7 +146,7 @@ func TestImport(t *testing.T) {
 			t.Errorf("Reste: %q", s.Rests)
 		}
 	}
-	if err := e.m.imp.Decide("Serie 😀", "delete"); err != nil {
+	if err := e.m.imp.Decide("Serie 😀", "delete", nil); err != nil {
 		t.Fatal(err)
 	}
 	e.m.imp.step(now.Add(4 * time.Hour))
@@ -238,7 +238,7 @@ func TestImportBehalten(t *testing.T) {
 	e.umzug(0)
 	e.m.imp.step(now)
 	e.ist(si, "S/2.mkv", "zwei")
-	if err := e.m.imp.Decide("S", "keep"); err != nil {
+	if err := e.m.imp.Decide("S", "keep", nil); err != nil {
 		t.Fatal(err)
 	}
 	for range 2 { // auch nach einem Neustart keine neue Serie daraus machen

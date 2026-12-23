@@ -152,6 +152,24 @@ Lässt Shoko etwas in `from` liegen, entscheidest du. Bis dahin bleibt auch die 
 curl -H 'Content-Type: application/json' -d '{"name":"Serie","do":"delete"}' http://127.0.0.1:8095/import/decide
 ```
 
+### Meldungen und Fragen per Telegram
+
+Optional. nas-layer meldet Fehler beim Import und bei der Übertragung und fragt mit den Knöpfen
+„Löschen“ und „Behalten“, was mit Resten geschehen soll.
+
+```json
+"telegram": { "token_file": "telegram.token", "chat_id": 123456789 }
+```
+
+- `token_file` enthält nur den Bot-Schlüssel von @BotFather, Rechte 600. Einen Port muss man
+  nicht öffnen, nas-layer fragt selbst nach, und nur solange eine Frage offen ist.
+- Antworten gelten nur aus dem Chat `chat_id`. In einer Gruppe darf jedes Mitglied antworten.
+- Senden dürfen über denselben Bot mehrere Programme, **Antworten abholen nur eines**. Holt sie
+  zum Beispiel ioBroker ab, bekommt nas-layer sie nicht. Bei gleichzeitigem Abfragen steht das
+  unter `telegram` in `/status`. Dann hilft ein eigener Bot, der in dieselbe Gruppe schreibt.
+- Serien- und Dateinamen gehen dabei an Telegram. Mit `"hide_names": true` nicht, dann nennt
+  nur `/status`, worum es geht.
+
 ## Autostart auf einem Synology-NAS
 
 `synology/start.sh` neben das Programm und `nas-layer.json` legen. Dann in DSM:

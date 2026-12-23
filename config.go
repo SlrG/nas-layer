@@ -36,7 +36,8 @@ type Config struct {
 	Outbox []OutboxConfig `json:"outbox"` // lokale Ordner, deren Inhalt aufs NAS umzieht
 	Write  *WriteConfig   `json:"write"`  // beschreibbares Laufwerk, fehlt es, ist alles nur lesbar
 
-	Import *ImportConfig `json:"import"` // Serien sichern und Shoko anstoßen
+	Telegram *TelegramConfig `json:"telegram"` // Meldungen und Fragen aufs Handy
+	Import   *ImportConfig   `json:"import"`   // Serien sichern und Shoko anstoßen
 
 	Source string `json:"source"` // Prototyp: lokaler Ordner als simuliertes NAS_MOff_Store
 	Cache  string `json:"cache"`
@@ -127,6 +128,9 @@ func (c *Config) check() error {
 	}
 	if c.Import != nil {
 		c.Import.check(c, need)
+	}
+	if t := c.Telegram; t != nil {
+		need(t.TokenFile != "" && t.ChatID != 0, "telegram braucht token_file und chat_id")
 	}
 	need(c.LimitGB > 0, "limit_gb muss größer als 0 sein")
 	need(c.HeadSeconds > 0, "head_seconds muss größer als 0 sein")

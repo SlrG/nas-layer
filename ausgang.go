@@ -37,6 +37,7 @@ type Ausgang struct {
 	seen     map[string]seenFile
 	problems map[string]string
 	pending  int
+	scanned  bool
 }
 
 type seenFile struct {
@@ -131,7 +132,7 @@ func (a *Ausgang) scan(now time.Time) (ready []string, err error) {
 	if err != nil {
 		return nil, err
 	}
-	a.seen = next
+	a.seen, a.scanned = next, true
 	for p := range a.problems {
 		if _, err := a.root.Lstat(p); err != nil {
 			delete(a.problems, p)
@@ -345,6 +346,15 @@ func same(sh *smb2.Share, f *os.File, size int64, name string) error {
 		return errConflict
 	}
 	return nil
+}
+
+// state: wurde schon nachgesehen, und wartet p noch? Nach einem Neustart ist
+// ein altes Problem erst beim nächsten Versuch wieder bekannt.
+func (a *Ausgang) state(p string) (scanned, waiting bool) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	_, waiting = a.seen[p]
+	return a.scanned, waiting
 }
 
 // OutboxStatus für die Statusseite.

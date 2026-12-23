@@ -18,6 +18,7 @@ import (
 
 type Manager struct {
 	outbox []*Ausgang // nur beim Start gesetzt
+	tg     *Telegram  // ebenso
 	imp    *Import    // ebenso
 	neu    *Neu       // ebenso, nil ohne beschreibbares Laufwerk
 	cfg    Config
@@ -715,6 +716,7 @@ type Status struct {
 	Watching []string       `json:"watching"`
 	Outbox   []OutboxStatus `json:"outbox,omitempty"`
 	Import   []ImportStatus `json:"import,omitempty"`
+	Telegram string         `json:"telegram,omitempty"` // Störung beim Melden
 }
 
 func (m *Manager) Status() Status {
@@ -724,7 +726,10 @@ func (m *Manager) Status() Status {
 	m.mu.RLock()
 	n := len(m.files)
 	m.mu.RUnlock()
-	s := Status{m.pw.IsOnline(), float64(u) / 1e9, float64(m.limit) / 1e9, n, m.q.size(), []string{}, nil, nil}
+	s := Status{m.pw.IsOnline(), float64(u) / 1e9, float64(m.limit) / 1e9, n, m.q.size(), []string{}, nil, nil, ""}
+	if m.tg != nil {
+		s.Telegram = m.tg.Problem()
+	}
 	if m.imp != nil {
 		s.Import = m.imp.Status()
 	}

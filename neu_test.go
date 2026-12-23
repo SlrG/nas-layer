@@ -21,6 +21,7 @@ type neuEnv struct {
 	nas, neu string
 	zu       func()
 	imp      *ImportConfig
+	tg       *TelegramConfig
 }
 
 func neuesLaufwerk(t *testing.T, imp ...*ImportConfig) *neuEnv {
@@ -53,7 +54,7 @@ func (e *neuEnv) start() {
 	cfg := testConfig("", e.d+"/cache", e.ro)
 	cfg.SMB = &SMBConfig{Host: "127.0.0.1", Port: e.port, Share: "ziel", Credentials: e.d + "/cred"}
 	cfg.Write = &WriteConfig{Mount: e.rw, Dirs: []string{"Anime"}, New: e.neu, Credentials: e.d + "/cred", SettleSeconds: -1}
-	cfg.Import = e.imp
+	cfg.Import, cfg.Telegram = e.imp, e.tg
 	if err := cfg.check(); err != nil {
 		e.t.Fatal(err)
 	}

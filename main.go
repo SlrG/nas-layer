@@ -58,6 +58,9 @@ func main() {
 	if err := m.StartOutbox(30 * time.Second); err != nil {
 		log.Fatal(err)
 	}
+	if err := m.StartTelegram(30 * time.Second); err != nil {
+		log.Fatal(err)
+	}
 	srv, err := Mount(m, cfg.Mount)
 	if err != nil {
 		log.Fatal(err)
@@ -92,7 +95,7 @@ func main() {
 				http.Error(w, err.Error(), http.StatusBadRequest)
 			} else if m.imp == nil {
 				http.Error(w, "import ist nicht eingerichtet", http.StatusNotFound)
-			} else if err := m.imp.Decide(q.Name, q.Do); err != nil {
+			} else if err := m.imp.Decide(q.Name, q.Do, nil); err != nil {
 				http.Error(w, err.Error(), http.StatusConflict)
 			}
 		})

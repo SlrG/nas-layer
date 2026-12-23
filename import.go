@@ -86,6 +86,7 @@ type Import struct {
 	batches  []*batch
 	problems map[string]string // je Eintrag in from oder backup
 	seen     map[string]seenTop
+	ready    bool // seit dem Start einmal alles angesehen
 }
 
 type seenTop struct {
@@ -184,6 +185,9 @@ func (i *Import) step(now time.Time) {
 		b.problem = p
 		i.mu.Unlock()
 	}
+	i.mu.Lock()
+	i.ready = true
+	i.mu.Unlock()
 }
 
 // collect sichert, was neu in from liegt und zur Ruhe gekommen ist.
@@ -509,6 +513,9 @@ func (i *Import) advance(b *batch, now time.Time) string {
 	}
 	if waiting > 0 {
 		if late && unsorted > 0 {
+			if unsorted == 1 {
+				return "Eine Folge hat Shoko noch nicht einsortiert"
+			}
 			return fmt.Sprintf("%d Folgen hat Shoko noch nicht einsortiert", unsorted)
 		}
 		return ""
@@ -701,7 +708,8 @@ func (i *Import) restsOf(b *batch, items []*item) (out []string) {
 }
 
 // Decide nimmt die Antwort des Nutzers zu den Resten einer Serie entgegen.
-func (i *Import) Decide(name, do string) error {
+// Sind rests angegeben, gilt die Antwort nur für genau diese.
+func (i *Import) Decide(name, do string, rests []string) error {
 	if do != "delete" && do != "keep" {
 		return errors.New("möglich sind delete und keep")
 	}
@@ -709,6 +717,9 @@ func (i *Import) Decide(name, do string) error {
 	defer i.mu.Unlock()
 	for _, b := range i.batches {
 		if b.Name == name && len(b.rests) > 0 {
+			if rests != nil && !slices.Equal(rests, b.rests) {
+				return errors.New("inzwischen liegt dort etwas anderes")
+			}
 			old := b.Decision
 			b.Decision = do
 			if err := i.store(b); err != nil {
