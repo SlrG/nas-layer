@@ -205,6 +205,11 @@ func (a *Ausgang) move(ctx context.Context, p string) error {
 		return errors.New("keine normale Datei")
 	}
 	if a.neu != nil {
+		if a.neu.m.imp != nil {
+			if err := a.neu.m.imp.allow(p, f, before.Size()); err != nil {
+				return err
+			}
+		}
 		if err := a.neu.begin(p, before); err != nil {
 			return err
 		}
@@ -395,6 +400,10 @@ func (m *Manager) StartOutbox(every time.Duration) error {
 			return fmt.Errorf("outbox %s: %w", c.From, err)
 		}
 		m.outbox = append(m.outbox, a)
+	}
+	if m.imp != nil {
+		m.wg.Add(1)
+		go m.imp.loop(every)
 	}
 	if len(m.outbox) > 0 {
 		m.wg.Add(1)

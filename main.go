@@ -45,6 +45,9 @@ func main() {
 	if err := m.StartWrite(); err != nil {
 		log.Fatal(err)
 	}
+	if err := m.StartImport(); err != nil {
+		log.Fatal(err)
+	}
 	if err := m.StartOutbox(30 * time.Second); err != nil {
 		log.Fatal(err)
 	}

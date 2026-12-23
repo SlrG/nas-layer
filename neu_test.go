@@ -20,14 +20,22 @@ type neuEnv struct {
 	ro, rw   string // Laufwerke
 	nas, neu string
 	zu       func()
+	imp      *ImportConfig
 }
 
-func neuesLaufwerk(t *testing.T) *neuEnv {
+func neuesLaufwerk(t *testing.T, imp ...*ImportConfig) *neuEnv {
 	d := t.TempDir()
 	e := &neuEnv{ausgangEnv: &ausgangEnv{t: t, d: d, port: 20000 + os.Getpid()%20000},
 		ro: d + "/ro", rw: d + "/rw", nas: d + "/ziel", neu: d + "/neu"}
 	for _, p := range []string{e.ro, e.rw, e.neu, d + "/store"} {
 		os.MkdirAll(p, 0o755)
+	}
+	for _, i := range imp {
+		e.imp = i
+		i.From, i.Backup, i.ShokoKeyFile = d+"/permanent", d+"/sicherung", d+"/key"
+		os.Mkdir(i.From, 0o755)
+		os.Mkdir(i.Backup, 0o755)
+		e.legt(d, "key", "schluessel\n")
 	}
 	e.legt(e.nas, "Anime/Alt/1.mkv", "alt eins")
 	e.legt(e.nas, "Filme/F/f.mkv", "film")
@@ -45,6 +53,7 @@ func (e *neuEnv) start() {
 	cfg := testConfig("", e.d+"/cache", e.ro)
 	cfg.SMB = &SMBConfig{Host: "127.0.0.1", Port: e.port, Share: "ziel", Credentials: e.d + "/cred"}
 	cfg.Write = &WriteConfig{Mount: e.rw, Dirs: []string{"Anime"}, New: e.neu, Credentials: e.d + "/cred", SettleSeconds: -1}
+	cfg.Import = e.imp
 	if err := cfg.check(); err != nil {
 		e.t.Fatal(err)
 	}
@@ -56,6 +65,9 @@ func (e *neuEnv) start() {
 		e.t.Fatal(err)
 	}
 	if err := e.m.StartWrite(); err != nil {
+		e.t.Fatal(err)
+	}
+	if err := e.m.StartImport(); err != nil {
 		e.t.Fatal(err)
 	}
 	var srvs []*fuse.Server

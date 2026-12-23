@@ -36,6 +36,8 @@ type Config struct {
 	Outbox []OutboxConfig `json:"outbox"` // lokale Ordner, deren Inhalt aufs NAS umzieht
 	Write  *WriteConfig   `json:"write"`  // beschreibbares Laufwerk, fehlt es, ist alles nur lesbar
 
+	Import *ImportConfig `json:"import"` // Serien sichern und Shoko anstoßen
+
 	Source string `json:"source"` // Prototyp: lokaler Ordner als simuliertes NAS_MOff_Store
 	Cache  string `json:"cache"`
 	Mount  string `json:"mount"`
@@ -122,6 +124,9 @@ func (c *Config) check() error {
 	}
 	if c.Write != nil {
 		c.Write.check(c, need)
+	}
+	if c.Import != nil {
+		c.Import.check(c, need)
 	}
 	need(c.LimitGB > 0, "limit_gb muss größer als 0 sein")
 	need(c.HeadSeconds > 0, "head_seconds muss größer als 0 sein")

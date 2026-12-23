@@ -27,6 +27,8 @@ func TestKonfiguration(t *testing.T) {
 		`{"smb":{"host":"h","share":"s","credentials":"c"},"cache":"/a","mount":"/b","write":{"mount":"/w","new":"/n","credentials":"c","dirs":["/Anime"]}}`:                    "ohne / am Anfang",
 		`{"smb":{"host":"h","share":"s","credentials":"c","include":["Filme"]},"cache":"/a","mount":"/b","write":{"mount":"/w","new":"/n","credentials":"c","dirs":["Anime"]}}`: "nicht in smb.include",
 		`{"source":"/s","cache":"/a","mount":"/b","write":{"mount":"/w","new":"/n","credentials":"c","dirs":["Anime"]}}`:                                                        "write braucht smb",
+		`{"source":"/s","cache":"/a","mount":"/b","import":{"from":"/i","backup":"/i/b"}}`:                                                                                      "import.from und import.backup",
+		`{"source":"/s","cache":"/a","mount":"/b","import":{"from":"/i","backup":"/k"}}`:                                                                                        "braucht shoko_url",
 		`{"source":"/s","cache":"/a","mount":"/b","limit_gb":0}`:                                                                                                                "limit_gb",
 		`{"cache":"/a","mount":"/b","smb":{"host":"x","share":"y"}}`:                                                                                                            "smb.credentials",
 		`{"cache":"/a","mount":"/b","smb":{"share":"y","credentials":"z"}}`:                                                                                                     "smb.host",

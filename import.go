@@ -1,0 +1,713 @@
+package main
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"log"
+	"net/http"
+	"os"
+	"path"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync"
+	"syscall"
+	"time"
+)
+
+// ImportConfig: Serien aus from sichern, Shoko anstoßen, den Weg jeder Datei
+// bis aufs NAS verfolgen und erst dann die Sicherung der ganzen Serie löschen.
+type ImportConfig struct {
+	From          string  `json:"from"`
+	Backup        string  `json:"backup"` // am besten in derselben Freigabe wie from, dann kostet es bei Btrfs kaum Platz
+	ShokoURL      string  `json:"shoko_url"`
+	ShokoKeyFile  string  `json:"shoko_key_file"` // Datei, die nur den API-Schlüssel enthält
+	ShokoFolder   int     `json:"shoko_folder"`   // Nummer des Eingangs in Shoko
+	SettleSeconds float64 `json:"settle_seconds"`
+	WarnHours     float64 `json:"warn_hours"` // danach wird eine nicht einsortierte Folge gemeldet
+}
+
+func (i *ImportConfig) check(c *Config, need func(bool, string)) {
+	need(c.Write != nil, "import braucht write")
+	need(i.From != "" && i.Backup != "", "import braucht from und backup")
+	need(i.ShokoURL != "" && i.ShokoKeyFile != "" && i.ShokoFolder > 0, "import braucht shoko_url, shoko_key_file und shoko_folder")
+	dirs := []string{i.From, i.Backup, c.Cache, c.Mount}
+	if c.Write != nil {
+		dirs = append(dirs, c.Write.Mount, c.Write.New)
+	}
+	for k, x := range dirs[:2] {
+		for _, y := range dirs[k+1:] {
+			if x != "" && y != "" {
+				a, _ := filepath.Abs(x)
+				b, _ := filepath.Abs(y)
+				need(!inside(a, b) && !inside(b, a), "import.from und import.backup dürfen weder ineinander noch in cache, mount oder write liegen")
+			}
+		}
+	}
+}
+
+// item ist eine gesicherte Datei. Dest ist ihr neuer Platz auf dem Laufwerk.
+type item struct {
+	Path   string // in der Sicherung, relativ zur Serie
+	Size   int64
+	MTime  int64
+	SHA256 string
+	Dest   string
+}
+
+type batch struct {
+	Name    string // Ordner in der Sicherung
+	Top     string // Eintrag in from
+	Created time.Time
+	Scanned time.Time // Shoko erfolgreich angestoßen
+	Items   []*item
+
+	problem string
+	tryAt   time.Time
+}
+
+type Import struct {
+	m            *Manager
+	c            ImportConfig
+	from, backup *os.Root
+	key          string
+
+	mu       sync.Mutex
+	batches  []*batch
+	problems map[string]string // je Eintrag in from oder backup
+	seen     map[string]seenTop
+}
+
+type seenTop struct {
+	sig   string
+	since time.Time
+}
+
+var fontExt = set("ttf otf ttc woff woff2")
+var subExt = set("srt ass ssa sub idx sup vtt smi mks mka")
+
+func (m *Manager) StartImport() error {
+	if m.cfg.Import == nil {
+		return nil
+	}
+	i := &Import{m: m, c: *m.cfg.Import, problems: map[string]string{}, seen: map[string]seenTop{}}
+	if i.c.SettleSeconds == 0 {
+		i.c.SettleSeconds = 60
+	}
+	if i.c.WarnHours == 0 {
+		i.c.WarnHours = 2
+	}
+	b, err := os.ReadFile(i.c.ShokoKeyFile)
+	if err != nil {
+		return fmt.Errorf("import: %w", err)
+	}
+	i.key = strings.TrimSpace(string(b))
+	if i.from, err = os.OpenRoot(i.c.From); err != nil {
+		return fmt.Errorf("import: %w", err)
+	}
+	if i.backup, err = os.OpenRoot(i.c.Backup); err != nil {
+		return fmt.Errorf("import: %w", err)
+	}
+	ents, err := fs.ReadDir(i.backup.FS(), ".")
+	if err != nil {
+		return fmt.Errorf("import: %w", err)
+	}
+	for _, e := range ents {
+		switch {
+		case strings.HasSuffix(e.Name(), ".tmp"):
+			i.problems[e.Name()] = "unvollständige Sicherung nach einem Abbruch, bitte prüfen"
+		case !e.IsDir() && strings.HasSuffix(e.Name(), ".json"):
+			b, err := i.backup.ReadFile(e.Name())
+			x := &batch{}
+			if err == nil {
+				err = json.Unmarshal(b, x)
+			}
+			if err != nil || x.Name+".json" != e.Name() || len(x.Items) == 0 {
+				i.problems[e.Name()] = "Verzeichnis der Sicherung ist nicht lesbar, bitte prüfen"
+				continue
+			}
+			i.batches = append(i.batches, x)
+		}
+	}
+	m.imp = i
+	return nil
+}
+
+func (i *Import) loop(every time.Duration) {
+	defer i.m.wg.Done()
+	t := time.NewTicker(every)
+	defer t.Stop()
+	for {
+		i.step(time.Now())
+		select {
+		case <-i.m.ctx.Done():
+			return
+		case <-t.C:
+		}
+	}
+}
+
+func (i *Import) step(now time.Time) {
+	i.collect(now)
+	i.mu.Lock()
+	bs := slices.Clone(i.batches)
+	i.mu.Unlock()
+	for _, b := range bs {
+		if i.m.ctx.Err() != nil {
+			return
+		}
+		p := i.advance(b, now)
+		i.mu.Lock()
+		if p != b.problem && p != "" {
+			log.Printf("Import %q: %s", b.Name, p)
+		}
+		b.problem = p
+		i.mu.Unlock()
+	}
+}
+
+// collect sichert, was neu in from liegt und zur Ruhe gekommen ist.
+func (i *Import) collect(now time.Time) {
+	tops, err := fs.ReadDir(i.from.FS(), ".")
+	i.mu.Lock()
+	delete(i.problems, "")
+	if err != nil {
+		i.problems[""] = err.Error()
+	}
+	covered := map[string]bool{}
+	for _, b := range i.batches {
+		for _, x := range b.Items {
+			covered[fmt.Sprint(b.Top, "\x00", x.Path, "\x00", x.Size, "\x00", x.MTime)] = true
+		}
+	}
+	i.mu.Unlock()
+	next := map[string]seenTop{}
+	for _, t := range tops {
+		top := t.Name()
+		if skipName(top) {
+			continue
+		}
+		var items []*item
+		var sig strings.Builder
+		video := false
+		err := fs.WalkDir(i.from.FS(), top, func(p string, d fs.DirEntry, err error) error {
+			if err != nil {
+				return err
+			}
+			if d.IsDir() && skipName(d.Name()) {
+				return fs.SkipDir
+			}
+			if !d.Type().IsRegular() || skipName(d.Name()) {
+				return nil
+			}
+			st, err := d.Info()
+			if err != nil {
+				return err
+			}
+			rel := path.Base(p)
+			if p != top {
+				rel = strings.TrimPrefix(p, top+"/")
+			}
+			x := &item{Path: rel, Size: st.Size(), MTime: st.ModTime().UnixNano()}
+			k := fmt.Sprint(top, "\x00", x.Path, "\x00", x.Size, "\x00", x.MTime)
+			if !covered[k] {
+				items = append(items, x)
+				video = video || isVideo(p)
+				sig.WriteString(k + "\x01")
+			}
+			return nil
+		})
+		if err != nil || !video { // ohne Video: Reste einer importierten Serie
+			continue
+		}
+		s := i.seen[top]
+		if s.sig != sig.String() {
+			s = seenTop{sig.String(), now}
+		}
+		next[top] = s
+		if now.Sub(s.since) < dur(i.c.SettleSeconds) {
+			continue
+		}
+		b, err := i.save(top, t.IsDir(), items, now)
+		i.mu.Lock()
+		if err != nil {
+			if i.problems[top] == "" {
+				log.Printf("Sicherung von %q: %v", top, err)
+			}
+			i.problems[top] = "Sicherung fehlgeschlagen: " + err.Error()
+			next[top] = seenTop{s.sig, now} // später noch einmal
+		} else {
+			delete(i.problems, top)
+			i.batches = append(i.batches, b)
+			log.Printf("Import %q: %d Dateien gesichert", b.Name, len(b.Items))
+		}
+		i.mu.Unlock()
+	}
+	i.seen = next
+}
+
+// save kopiert die Dateien, liest beide Seiten zurück und vergleicht sie. Erst
+// die vollständige Sicherung bekommt ihren endgültigen Namen.
+func (i *Import) save(top string, dir bool, items []*item, now time.Time) (b *batch, err error) {
+	name := top
+	for n := 2; ; n++ {
+		free := true
+		for _, s := range []string{name, name + ".json", name + ".tmp"} {
+			if _, err := i.backup.Lstat(s); err == nil {
+				free = false
+			}
+		}
+		if free {
+			break
+		}
+		name = fmt.Sprintf("%s (%d)", top, n)
+	}
+	tmp := name + ".tmp"
+	if err := i.backup.Mkdir(tmp, 0o755); err != nil {
+		return nil, err
+	}
+	src := func(x *item) string {
+		if dir {
+			return top + "/" + x.Path
+		}
+		return top
+	}
+	var made []string
+	defer func() {
+		if err == nil {
+			return
+		}
+		for _, x := range items { // fehlt ein Original, ist die Kopie womöglich die einzige
+			if st, e := i.from.Lstat(src(x)); e != nil || st.Size() != x.Size {
+				return
+			}
+		}
+		for _, p := range made {
+			i.backup.Remove(p)
+			i.prune(path.Dir(p))
+		}
+		i.backup.Remove(tmp)
+	}()
+	for _, x := range items {
+		if err := i.m.ctx.Err(); err != nil {
+			return nil, err
+		}
+		p := tmp + "/" + x.Path
+		if err := i.backup.MkdirAll(path.Dir(p), 0o755); err != nil {
+			return nil, err
+		}
+		made = append(made, p)
+		if x.SHA256, err = copyChecked(i.from, src(x), i.backup, p, x); err != nil {
+			return nil, fmt.Errorf("%s: %w", x.Path, err)
+		}
+	}
+	if err := i.backup.Rename(tmp, name); err != nil {
+		return nil, err
+	}
+	made = nil // ab hier nie mehr aufräumen
+	b = &batch{Name: name, Top: top, Created: now, Items: items}
+	return b, i.store(b)
+}
+
+func hashFile(r *os.Root, p string) (string, error) {
+	f, err := r.Open(p)
+	if err != nil {
+		return "", err
+	}
+	defer f.Close()
+	h := sha256.New()
+	if _, err := io.Copy(h, f); err != nil {
+		return "", err
+	}
+	return hex.EncodeToString(h.Sum(nil)), nil
+}
+
+func copyChecked(from *os.Root, p string, to *os.Root, q string, x *item) (string, error) {
+	f, err := from.Open(p)
+	if err != nil {
+		return "", err
+	}
+	defer f.Close()
+	w, err := to.OpenFile(q, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
+	if err != nil {
+		return "", err
+	}
+	_, err = io.Copy(w, f) // teilt sich bei Btrfs die Daten, siehe copy_file_range
+	if err = errors.Join(err, w.Sync(), w.Close()); err != nil {
+		return "", err
+	}
+	t := time.Unix(0, x.MTime)
+	if err := to.Chtimes(q, t, t); err != nil {
+		return "", err
+	}
+	a, err := hashFile(from, p)
+	if err != nil {
+		return "", err
+	}
+	b, err := hashFile(to, q)
+	if err != nil {
+		return "", err
+	}
+	st, err := from.Lstat(p)
+	if err != nil {
+		return "", err
+	}
+	if a != b || st.Size() != x.Size || st.ModTime().UnixNano() != x.MTime {
+		return "", errors.New("hat sich beim Sichern verändert")
+	}
+	return a, nil
+}
+
+// store schreibt das Verzeichnis einer Sicherung neben sie.
+func (i *Import) store(b *batch) error {
+	j, err := json.MarshalIndent(b, "", " ")
+	if err != nil {
+		return err
+	}
+	tmp := ".nas-layer-schreibt" // nur hier benutzt, wird ersetzt
+	f, err := i.backup.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o644)
+	if err != nil {
+		return err
+	}
+	_, err = f.Write(j)
+	if err = errors.Join(err, f.Sync(), f.Close()); err != nil {
+		return err
+	}
+	return i.backup.Rename(tmp, b.Name+".json")
+}
+
+func (i *Import) prune(d string) {
+	for ; d != "." && i.backup.Remove(d) == nil; d = path.Dir(d) { // nur leere Ordner
+	}
+}
+
+// arrived: liegt x geprüft auf dem NAS? Aus dem Bereich für Neues verschwindet
+// eine Datei nur nach bestätigter Prüfsumme (Neu.finish).
+func (i *Import) arrived(x *item) bool {
+	if x.Dest == "" {
+		return false
+	}
+	e, ok := i.m.look(x.Dest)
+	return ok && e.f != nil && e.Size == x.Size
+}
+
+// allow entscheidet vor der Übertragung, ob eine neue Datei vollständig ist:
+// Sie muss einer gesicherten gleichen. Halbe Kopien bleiben so liegen.
+func (i *Import) allow(p string, f *os.File, size int64) error {
+	h := sha256.New()
+	if _, err := io.Copy(h, io.NewSectionReader(f, 0, size)); err != nil {
+		return err
+	}
+	sum := hex.EncodeToString(h.Sum(nil))
+	i.mu.Lock()
+	defer i.mu.Unlock()
+	for _, b := range i.batches {
+		for _, x := range b.Items {
+			if x.SHA256 != sum || x.Size != size {
+				continue
+			}
+			if x.Dest == p {
+				return nil
+			}
+			if x.Dest != "" {
+				if _, ok := i.m.look(x.Dest); ok {
+					continue // gleicher Inhalt, aber schon vergeben
+				}
+			}
+			old := x.Dest
+			x.Dest = p
+			if err := i.store(b); err != nil {
+				x.Dest = old
+				return err
+			}
+			return nil
+		}
+	}
+	return errors.New("gleicht keiner gesicherten Datei, vielleicht unvollständig kopiert")
+}
+
+func (i *Import) scanShoko() error {
+	ctx, cancel := context.WithTimeout(i.m.ctx, 20*time.Second)
+	defer cancel()
+	u := fmt.Sprintf("%s/api/v3/ManagedFolder/%d/Scan", strings.TrimRight(i.c.ShokoURL, "/"), i.c.ShokoFolder)
+	r, err := http.NewRequestWithContext(ctx, "GET", u, nil)
+	if err != nil {
+		return err
+	}
+	r.Header.Set("apikey", i.key)
+	res, err := http.DefaultClient.Do(r)
+	if err != nil {
+		return fmt.Errorf("Shoko ist nicht erreichbar: %w", err)
+	}
+	res.Body.Close()
+	switch res.StatusCode {
+	case 200, 204:
+		return nil
+	case 401, 403:
+		return errors.New("Shoko lehnt den API-Schlüssel ab")
+	case 404:
+		return fmt.Errorf("Shoko kennt den Ordner %d nicht", i.c.ShokoFolder)
+	}
+	return fmt.Errorf("Shoko antwortet mit %s", res.Status)
+}
+
+// advance bringt eine Serie weiter und liefert das Problem, das der Nutzer
+// ansehen sollte. Warten auf das ausgeschaltete NAS ist keines.
+func (i *Import) advance(b *batch, now time.Time) string {
+	if b.Scanned.IsZero() {
+		if now.Before(b.tryAt) {
+			return b.problem
+		}
+		if err := i.scanShoko(); err != nil {
+			b.tryAt = now.Add(5 * time.Minute)
+			return err.Error()
+		}
+		i.mu.Lock()
+		b.Scanned = now
+		err := i.store(b)
+		i.mu.Unlock()
+		if err != nil {
+			return err.Error()
+		}
+		return ""
+	}
+	i.mu.Lock()
+	items := make([]item, len(b.Items))
+	for k, x := range b.Items {
+		items[k] = *x
+	}
+	i.mu.Unlock()
+	late := now.Sub(b.Scanned) > dur(i.c.WarnHours*3600)
+	var unsorted, waiting int
+	for k := range items {
+		if x := &items[k]; isVideo(x.Path) && !i.arrived(x) {
+			waiting++
+			if x.Dest == "" {
+				unsorted++
+			}
+		}
+	}
+	if waiting > 0 {
+		if late && unsorted > 0 {
+			return fmt.Sprintf("%d Folgen hat Shoko noch nicht einsortiert", unsorted)
+		}
+		return ""
+	}
+	// Alle Folgen sind da: Untertitel und Schriften nachziehen.
+	var trouble []string
+	for k := range items {
+		x := &items[k]
+		if isVideo(x.Path) || !(subExt[ext(x.Path)] || fontExt[ext(x.Path)]) || i.arrived(x) {
+			continue
+		}
+		waiting++
+		if x.Dest != "" {
+			continue // unterwegs
+		}
+		dest, err := i.destFor(x, items)
+		if err == nil {
+			err = i.bring(b, k, dest)
+		}
+		if err != nil {
+			trouble = append(trouble, fmt.Sprintf("%s: %v", x.Path, err))
+		}
+	}
+	if len(trouble) > 0 {
+		return strings.Join(trouble, "; ")
+	}
+	if waiting > 0 {
+		return ""
+	}
+	if err := i.discard(b, items); err != nil {
+		return "Sicherung bleibt liegen: " + err.Error()
+	}
+	return ""
+}
+
+func stem(p string) string { b := path.Base(p); return strings.TrimSuffix(b, path.Ext(b)) }
+
+// destFor: Untertitel bekommen den neuen Namen ihrer Folge, Schriften den
+// Ordner Fonts in der Serie.
+func (i *Import) destFor(x *item, items []item) (string, error) {
+	base := path.Base(x.Path)
+	var hit *item
+	n, best := 0, -1
+	for k := range items {
+		v := &items[k]
+		if !isVideo(v.Path) {
+			continue
+		}
+		if fontExt[ext(x.Path)] {
+			return join(i.seriesDir(v.Dest), "Fonts/"+base), nil
+		}
+		s := stem(v.Path)
+		if !strings.HasPrefix(base, s+".") {
+			continue
+		}
+		score := 2 * len(s)
+		if path.Dir(v.Path) == path.Dir(x.Path) {
+			score++
+		}
+		if score > best {
+			hit, best, n = v, score, 1
+		} else if score == best {
+			n++
+		}
+	}
+	if n != 1 {
+		return "", errors.New("Untertitel passt zu keiner Folge eindeutig")
+	}
+	return join(path.Dir(hit.Dest), stem(hit.Dest)+strings.TrimPrefix(base, stem(hit.Path))), nil
+}
+
+// seriesDir liefert den Ordner direkt unter dem beschreibbaren Bereich.
+func (i *Import) seriesDir(p string) string {
+	for _, d := range i.m.cfg.Write.Dirs {
+		if within(p, d) {
+			first, _, deeper := strings.Cut(strings.TrimPrefix(p, d+"/"), "/")
+			if deeper {
+				return d + "/" + first
+			}
+		}
+	}
+	return path.Dir(p)
+}
+
+// bring legt eine Beigabe aus der Sicherung aufs Laufwerk.
+func (i *Import) bring(b *batch, k int, dest string) error {
+	i.mu.Lock()
+	x := b.Items[k]
+	i.mu.Unlock()
+	u := i.m.neu
+	if _, ok := i.m.look(dest); ok {
+		sum, err := i.hashShown(dest)
+		if err != nil {
+			return err
+		}
+		if sum != x.SHA256 {
+			return errors.New("am Ziel liegt schon etwas anderes")
+		}
+	} else {
+		if err := u.mkdir(path.Dir(dest)); err != nil && !errors.Is(err, syscall.EEXIST) {
+			return err
+		}
+		f, err := i.backup.Open(b.Name + "/" + x.Path)
+		if err != nil {
+			return err
+		}
+		defer f.Close()
+		h, err := u.create(dest)
+		if err != nil {
+			return err
+		}
+		_, err = io.Copy(h.f, f)
+		err = errors.Join(err, h.f.Sync())
+		if e := h.Release(context.Background()); e != 0 {
+			err = errors.Join(err, e)
+		}
+		if err != nil {
+			return err
+		}
+		t := time.Unix(0, x.MTime)
+		if err := u.setattr(dest, nil, &t); err != nil {
+			return err
+		}
+	}
+	i.mu.Lock()
+	defer i.mu.Unlock()
+	x.Dest = dest
+	return i.store(b)
+}
+
+// hashShown liest eine Datei so, wie das Laufwerk sie zeigt, ohne zu wecken.
+func (i *Import) hashShown(p string) (string, error) {
+	e, ok := i.m.look(p)
+	if !ok {
+		return "", fs.ErrNotExist
+	}
+	if e.ino != 0 {
+		return hashFile(i.m.neu.root, p)
+	}
+	if e.f == nil {
+		return "", errors.New("dort ist ein Ordner")
+	}
+	if err := i.m.st.acquire(e.f); err != nil {
+		return "", err
+	}
+	defer i.m.st.release(e.f)
+	r := &srcReader{m: i.m, f: e.f, before: time.Now()}
+	h := sha256.New()
+	if _, err := io.Copy(h, io.NewSectionReader(r, 0, e.Size)); err != nil {
+		return "", err
+	}
+	return hex.EncodeToString(h.Sum(nil)), nil
+}
+
+// discard löscht die Sicherung einer vollständig importierten Serie. Entfernt
+// werden nur die eingetragenen, unveränderten Dateien.
+func (i *Import) discard(b *batch, items []item) error {
+	for k := range items {
+		x := &items[k]
+		st, err := i.backup.Lstat(b.Name + "/" + x.Path)
+		if errors.Is(err, fs.ErrNotExist) {
+			continue // vom Nutzer oder beim letzten Versuch entfernt
+		} else if err != nil {
+			return err
+		}
+		if !st.Mode().IsRegular() || st.Size() != x.Size || st.ModTime().UnixNano() != x.MTime {
+			return fmt.Errorf("%s wurde verändert", x.Path)
+		}
+	}
+	for k := range items {
+		p := b.Name + "/" + items[k].Path
+		if err := i.backup.Remove(p); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return err
+		}
+		i.prune(path.Dir(p))
+	}
+	if _, err := i.backup.Lstat(b.Name); err == nil {
+		return errors.New("darin liegen noch andere Dateien")
+	}
+	if err := i.backup.Remove(b.Name + ".json"); err != nil {
+		return err
+	}
+	i.mu.Lock()
+	i.batches = slices.DeleteFunc(i.batches, func(x *batch) bool { return x == b })
+	i.mu.Unlock()
+	log.Printf("Import %q vollständig, Sicherung entfernt", b.Name)
+	return nil
+}
+
+// ImportStatus für die Statusseite.
+type ImportStatus struct {
+	Name    string `json:"name"`
+	Files   int    `json:"files"`
+	Arrived int    `json:"arrived"`
+	Problem string `json:"problem,omitempty"`
+}
+
+func (i *Import) Status() []ImportStatus {
+	i.mu.Lock()
+	defer i.mu.Unlock()
+	out := []ImportStatus{}
+	for _, b := range i.batches {
+		s := ImportStatus{Name: b.Name, Files: len(b.Items), Problem: b.problem}
+		for _, x := range b.Items {
+			if i.arrived(x) {
+				s.Arrived++
+			}
+		}
+		out = append(out, s)
+	}
+	for n, p := range i.problems {
+		out = append(out, ImportStatus{Name: n, Problem: p})
+	}
+	slices.SortFunc(out, func(a, b ImportStatus) int { return strings.Compare(a.Name, b.Name) })
+	return out
+}

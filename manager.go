@@ -18,6 +18,7 @@ import (
 
 type Manager struct {
 	outbox []*Ausgang // nur beim Start gesetzt
+	imp    *Import    // ebenso
 	neu    *Neu       // ebenso, nil ohne beschreibbares Laufwerk
 	cfg    Config
 	st     *Store
@@ -713,6 +714,7 @@ type Status struct {
 	Jobs     int            `json:"jobs"`
 	Watching []string       `json:"watching"`
 	Outbox   []OutboxStatus `json:"outbox,omitempty"`
+	Import   []ImportStatus `json:"import,omitempty"`
 }
 
 func (m *Manager) Status() Status {
@@ -722,7 +724,10 @@ func (m *Manager) Status() Status {
 	m.mu.RLock()
 	n := len(m.files)
 	m.mu.RUnlock()
-	s := Status{m.pw.IsOnline(), float64(u) / 1e9, float64(m.limit) / 1e9, n, m.q.size(), []string{}, nil}
+	s := Status{m.pw.IsOnline(), float64(u) / 1e9, float64(m.limit) / 1e9, n, m.q.size(), []string{}, nil, nil}
+	if m.imp != nil {
+		s.Import = m.imp.Status()
+	}
 	for _, a := range m.outbox {
 		s.Outbox = append(s.Outbox, a.Status())
 	}

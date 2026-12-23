@@ -123,8 +123,29 @@ schreibgeschützt.
 - Was auf dem großen NAS liegt, lässt sich nicht ändern, umbenennen oder löschen. Auch neue
   Dateien lassen sich über das Laufwerk nicht löschen.
 - Übertragen wird erst, wenn eine Datei zehn Minuten unverändert ist (`settle_seconds`).
-- nas-layer erkennt nicht, ob ein Programm mitten im Kopieren abgebrochen hat. Eine halbe Datei
-  würde also übertragen. Das Original deshalb behalten, bis alles geprüft ist.
+- Ohne `import` (siehe unten) erkennt nas-layer nicht, ob ein Programm mitten im Kopieren
+  abgebrochen hat, und überträgt dann auch eine halbe Datei.
+
+### Serien mit Shoko importieren
+
+Ebenfalls optional und **noch in Erprobung**, braucht `write`.
+
+```json
+"import": {
+  "from": "/pfad/eingang", "backup": "/pfad/sicherung",
+  "shoko_url": "http://shoko.example:8111", "shoko_key_file": "shoko.key", "shoko_folder": 1
+}
+```
+
+1. Eine Serie, die in `from` landet, wird nach `backup` kopiert und verglichen.
+2. Erst dann wird Shoko angestoßen. Es sortiert über das beschreibbare Laufwerk ein.
+3. Übertragen wird nur, was einer gesicherten Datei gleicht. Halbe Kopien bleiben liegen.
+4. Sind alle Folgen auf dem großen NAS, kommen die Untertitel mit dem neuen Namen ihrer Folge
+   dazu und Schriften in den Ordner `Fonts` der Serie.
+5. Ist alles geprüft angekommen, wird die Sicherung der ganzen Serie gelöscht, samt Bildern und
+   Textdateien. Fehlt etwas, bleibt sie vollständig liegen, und `/status` nennt den Grund.
+
+In `from` löscht nas-layer nichts. Was Shoko dort liegen lässt, bleibt.
 
 ## Autostart auf einem Synology-NAS
 
