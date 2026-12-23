@@ -201,3 +201,62 @@ func TestTelegram(t *testing.T) {
 		t.Error("Schlüssel im Protokoll")
 	}
 }
+
+// Ein liegengebliebener Tipp auf eine frühere Frage gilt nicht für eine neue,
+// auch wenn Serie und Dateinamen gleich sind.
+func TestTelegramAlterKnopf(t *testing.T) {
+	e, s := importEnv(t)
+	f := &falschesTelegram{}
+	h := httptest.NewServer(f)
+	defer h.Close()
+	e.legt(e.d, "token", "12:geheim\n")
+	os.Chmod(e.d+"/token", 0o600)
+	e.tg = &TelegramConfig{TokenFile: e.d + "/token", ChatID: -100, APIURL: h.URL}
+	e.zu()
+	e.start()
+	if err := e.m.StartTelegram(20 * time.Millisecond); err != nil {
+		t.Fatal(err)
+	}
+	in, now := e.imp.From, time.Now()
+	frage := func(nr int) string {
+		t.Helper()
+		film := fmt.Sprintf("%d.mkv", nr)
+		e.legt(in, "S/"+film, "folge "+film)
+		e.legt(in, "S/bild.jpg", "bild")
+		e.m.imp.step(now)
+		s.plan = map[string]string{"S/" + film: "Anime/T/" + film}
+		s.sortiert()
+		e.umzug(0)
+		e.m.imp.step(now)
+		e.a.scan(now)
+		f.bis(t, "Frage", func() bool { return len(f.gesendet) == nr })
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		b, _ := json.Marshal(f.gesendet[nr-1])
+		var q struct {
+			M tgMarkup `json:"reply_markup"`
+		}
+		json.Unmarshal(b, &q)
+		if len(q.M.Rows) != 1 {
+			t.Fatalf("%s", b)
+		}
+		return q.M.Rows[0][0].Data
+	}
+	alt := frage(1)
+	f.druckt(1, -100, alt)
+	f.bis(t, "Löschen", func() bool { return len(f.geandert) == 1 && len(f.bestatigt) == 1 })
+	e.m.imp.step(now)
+	e.ist(in, "S", "")
+	time.Sleep(100 * time.Millisecond) // die alte Frage ist abgeschlossen
+
+	f.druckt(2, -100, alt) // zweiter Tipp, noch nicht abgeholt
+	neu := frage(2)
+	f.bis(t, "alter Tipp", func() bool { return len(f.bestatigt) == 2 })
+	e.m.imp.step(now)
+	e.ist(in, "S/bild.jpg", "bild")
+
+	f.druckt(3, -100, neu)
+	f.bis(t, "neuer Tipp", func() bool { return len(f.geandert) == 2 })
+	e.m.imp.step(now)
+	e.ist(in, "S", "")
+}

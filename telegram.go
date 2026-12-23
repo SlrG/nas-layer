@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -29,7 +30,8 @@ type TelegramConfig struct {
 
 // sentNote ist eine verschickte Meldung, solange ihr Anlass besteht.
 type sentNote struct {
-	ID    string // Kennung in den Knöpfen
+	ID    string // aus dem Anlass gebildet: derselbe wird nicht doppelt gemeldet
+	Key   string // Kennung in den Knöpfen, für jede Frage neu
 	Msg   int64
 	Text  string
 	Name  string   // Serie, um die es geht
@@ -280,7 +282,9 @@ func (g *Telegram) notify() error {
 	for _, n := range fresh {
 		args := map[string]any{"chat_id": g.c.ChatID, "text": n.Text}
 		if len(n.Rests) > 0 {
-			args["reply_markup"] = tgMarkup{[][]tgButton{{{"Löschen", tgPrefix + "delete:" + n.ID}, {"Behalten", tgPrefix + "keep:" + n.ID}}}}
+			// Zufällig, damit ein alter Tipp nie für eine spätere, gleichlautende Frage gilt.
+			n.Key = rand.Text()
+			args["reply_markup"] = tgMarkup{[][]tgButton{{{"Löschen", tgPrefix + "delete:" + n.Key}, {"Behalten", tgPrefix + "keep:" + n.Key}}}}
 		}
 		var msg struct {
 			ID int64 `json:"message_id"`
@@ -389,12 +393,17 @@ func (g *Telegram) answer(u tgUpdate) {
 		return
 	}
 	rest, mine := strings.CutPrefix(c.Data, tgPrefix)
-	do, id, ok := strings.Cut(rest, ":")
-	if !mine || !ok {
+	do, key, ok := strings.Cut(rest, ":")
+	if !mine || !ok || key == "" {
 		return
 	}
 	g.mu.Lock()
-	n := g.state.Sent[id]
+	var n *sentNote
+	for _, x := range g.state.Sent {
+		if x.Key == key {
+			n = x
+		}
+	}
 	valid := n != nil && len(n.Rests) > 0 && !n.Done
 	g.mu.Unlock()
 	reply := "Diese Frage ist schon erledigt."
